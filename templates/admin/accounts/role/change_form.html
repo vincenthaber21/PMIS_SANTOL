@@ -54,6 +54,7 @@
     <button type="button" data-preset="custodian">Property custodian</button>
     <button type="button" data-preset="supply_officer">Supply officer</button>
     <button type="button" data-preset="technician">Technician</button>
+    <button type="button" data-preset="accountant">Municipal accountant / Accounting Clerk I</button>
     <button type="button" data-preset="staff">Staff (limited)</button>
     <button type="button" data-preset="blocked">No website access</button>
   </div>
@@ -103,6 +104,16 @@
       can_view_all_equipment: true,
       can_manage_borrowing: false,
       can_manage_maintenance: true,
+      can_view_reports: true,
+      acts_as_supply_officer: false,
+    },
+    accountant: {
+      can_access_site: true,
+      can_manage_users: false,
+      can_manage_equipment: false,
+      can_view_all_equipment: true,
+      can_manage_borrowing: false,
+      can_manage_maintenance: false,
       can_view_reports: true,
       acts_as_supply_officer: false,
     },

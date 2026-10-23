@@ -21,6 +21,7 @@ from core.signatories import (
     default_supply_officer_user,
     is_supply_officer,
     par_issued_by_position,
+    resolve_jo_cos_head,
     resolve_par_received_by_user,
     resolve_supply_officer,
     supply_officer_position,
@@ -170,8 +171,18 @@ def _par_styles():
         name='ParFooter',
         parent=styles['Normal'],
         fontSize=8,
-        textColor=colors.grey,
-        fontName='Helvetica-Oblique',
+        leading=10,
+        textColor=colors.HexColor('#333333'),
+        fontName='Helvetica',
+    ))
+    styles.add(ParagraphStyle(
+        name='ParFooterRight',
+        parent=styles['Normal'],
+        fontSize=8,
+        leading=10,
+        alignment=2,
+        textColor=colors.HexColor('#333333'),
+        fontName='Helvetica',
     ))
     styles.add(ParagraphStyle(
         name='ParSigDate',
@@ -306,37 +317,54 @@ def _par_sig_date_display(value):
     return str(value).upper()
 
 
-def _par_sig_table_style(last_row):
-    """Signature block — equal 50/50 columns, shares top border with item table."""
+def _par_sig_table_style(last_row, col_count=2):
+    """Signature block — boxed equal columns under the item grid."""
     border = 0.75
     return TableStyle([
         ('FONTSIZE', (0, 0), (-1, last_row), 8),
-        ('ALIGN', (0, 0), (1, 0), 'LEFT'),
+        ('ALIGN', (0, 0), (-1, 0), 'LEFT'),
         ('ALIGN', (0, 1), (-1, last_row), 'CENTER'),
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-        ('LINEBEFORE', (0, 0), (0, last_row), border, colors.black),
-        ('LINEAFTER', (-1, 0), (-1, last_row), border, colors.black),
-        ('LINEBELOW', (0, last_row), (-1, last_row), border, colors.black),
-        ('LINEBEFORE', (1, 0), (1, last_row), border, colors.black),
-        ('TOPPADDING', (0, 0), (-1, -1), 4),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-        ('LEFTPADDING', (0, 0), (-1, -1), 8),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
-        ('MINHEIGHT', (0, 1), (-1, 1), 22),
-        ('MINHEIGHT', (0, 2), (-1, 2), 16),
-        ('MINHEIGHT', (0, 3), (-1, 3), 14),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BOX', (0, 0), (-1, last_row), border, colors.black),
+        ('LINEBEFORE', (1, 0), (-1, last_row), border, colors.black),
+        ('TOPPADDING', (0, 0), (-1, 0), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 2),
+        ('TOPPADDING', (0, 1), (-1, last_row), 2),
+        ('BOTTOMPADDING', (0, 1), (-1, last_row), 2),
+        ('LEFTPADDING', (0, 0), (-1, -1), 5),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        ('MINHEIGHT', (0, 1), (-1, 1), 20),
+        ('MINHEIGHT', (0, 2), (-1, 2), 14),
+        ('MINHEIGHT', (0, 3), (-1, 3), 16),
+        ('MINHEIGHT', (0, 4), (-1, 4), 10),
         ('MINHEIGHT', (0, 5), (-1, 5), 14),
+        ('MINHEIGHT', (0, 6), (-1, 6), 10),
     ])
 
 
-def _par_sig_row(left, right):
-    """One signature row in the 2-column signature table."""
-    return [left, right]
+def _par_sig_row(left, right, middle=None):
+    """One signature row in the 2- or 3-column signature table."""
+    if middle is None:
+        return [left, right]
+    return [left, middle, right]
 
 
 def _par_item_display_description(item):
     """PAR description column — plain item description (Appendix 71)."""
     return (item.description or '').strip()
+
+
+def _par_head_fields(end_user, *, blank_received_by=False):
+    """Noted-by Head fields when the end user is JO/COS."""
+    if blank_received_by or not end_user:
+        return '', ''
+    head = resolve_jo_cos_head(end_user)
+    if not head:
+        return '', ''
+    return (
+        head.get_full_name() or head.username or '',
+        end_user_position(head),
+    )
 
 
 def _par_signatories(
@@ -356,6 +384,9 @@ def _par_signatories(
     issued_by_name = (
         supply_officer.get_full_name() if supply_officer else ''
     ) or (supply_officer.username if supply_officer else '')
+    head_name, head_position = _par_head_fields(
+        end_user, blank_received_by=blank_received_by,
+    )
     if signatory_overrides:
         by_name = signatory_overrides.get('received_by_name', '')
         by_position = signatory_overrides.get('received_by_position', '')
@@ -369,6 +400,8 @@ def _par_signatories(
             'by_position': by_position,
             'from_name': issued_by_name,
             'from_position': issued_by_position,
+            'head_name': head_name,
+            'head_position': head_position,
         }
     if site.par_use_site_signatories and not blank_received_by:
         return {
@@ -382,14 +415,17 @@ def _par_signatories(
                 or end_user_position(end_user)
             ),
             'from_position': issued_by_position,
+            'head_name': head_name,
+            'head_position': head_position,
         }
     return {
         'by_name': '' if blank_received_by else (end_user.get_full_name() if end_user else ''),
         'from_name': issued_by_name,
         'by_position': '' if blank_received_by else end_user_position(end_user),
         'from_position': issued_by_position,
+        'head_name': head_name,
+        'head_position': head_position,
     }
-
 
 def _par_header_elements(site, styles, usable_w, *, par_no='', entity_name='', fund_cluster=''):
     """Appendix 71 label + bordered title / entity / fund / PAR no. block."""
@@ -457,10 +493,11 @@ def _par_item_table_elements(line_items, styles, usable_w, usable_h):
     return [item_table], layout
 
 
-def _par_signature_elements(signatories, styles, half_w, sig_date_by, sig_date_from=None):
-    """Received by / Issued by — COA Appendix 71 standard signature block."""
+def _par_signature_elements(signatories, styles, usable_w, sig_date_by, sig_date_from=None):
+    """Received by [/ Noted by] / Issued by — COA Appendix 71 signature block."""
     if sig_date_from is None:
         sig_date_from = sig_date_by
+    has_head = bool((signatories.get('head_name') or '').strip())
     sig_name = lambda n: Paragraph(
         f'<u>{escape((n or "").upper())}</u>', styles['ParSigValue'],
     )
@@ -470,44 +507,75 @@ def _par_signature_elements(signatories, styles, half_w, sig_date_by, sig_date_f
     sig_date = lambda d: Paragraph(
         f'<u>{escape(_par_sig_date_display(d))}</u>', styles['ParSigValue'],
     )
-    sig_data = [
-        _par_sig_row(
-            Paragraph('Received by:', styles['ParSigHeader']),
-            Paragraph('Issued by:', styles['ParSigHeader']),
-        ),
-        _par_sig_row(sig_name(signatories['by_name']), sig_name(signatories['from_name'])),
-        _par_sig_row(
-            Paragraph('Signature over Printed Name of End User', styles['ParSigNote']),
-            Paragraph(
-                'Signature over Printed Name of Supply and/or Property Custodian',
-                styles['ParSigNote'],
+    end_user_note = Paragraph(
+        'Signature over Printed Name of End User', styles['ParSigNote'],
+    )
+    head_note = Paragraph(
+        'Signature over Printed Name of Head', styles['ParSigNote'],
+    )
+    custodian_note = Paragraph(
+        'Signature over Printed Name of Supply and/or Property Custodian',
+        styles['ParSigNote'],
+    )
+    pos_note = Paragraph('Position/Office', styles['ParSigNote'])
+    date_note = Paragraph('Date', styles['ParSigNote'])
+    if has_head:
+        col_w = usable_w / 3
+        col_count = 3
+        sig_data = [
+            _par_sig_row(
+                Paragraph('Received by:', styles['ParSigHeader']),
+                Paragraph('Issued by:', styles['ParSigHeader']),
+                middle=Paragraph('Noted by:', styles['ParSigHeader']),
             ),
-        ),
-        _par_sig_row(
-            sig_pos(signatories['by_position']),
-            sig_pos(signatories['from_position']),
-        ),
-        _par_sig_row(
-            Paragraph('Position/Office', styles['ParSigNote']),
-            Paragraph('Position/Office', styles['ParSigNote']),
-        ),
-        _par_sig_row(sig_date(sig_date_by), sig_date(sig_date_from)),
-        _par_sig_row(
-            Paragraph('Date', styles['ParSigNote']),
-            Paragraph('Date', styles['ParSigNote']),
-        ),
-    ]
-    sig_table = Table(sig_data, colWidths=[half_w, half_w])
-    sig_table.setStyle(_par_sig_table_style(len(sig_data) - 1))
+            _par_sig_row(
+                sig_name(signatories['by_name']),
+                sig_name(signatories['from_name']),
+                middle=sig_name(signatories['head_name']),
+            ),
+            _par_sig_row(end_user_note, custodian_note, middle=head_note),
+            _par_sig_row(
+                sig_pos(signatories['by_position']),
+                sig_pos(signatories['from_position']),
+                middle=sig_pos(signatories['head_position']),
+            ),
+            _par_sig_row(pos_note, pos_note, middle=pos_note),
+            _par_sig_row(
+                sig_date(sig_date_by),
+                sig_date(sig_date_from),
+                middle=sig_date(sig_date_by),
+            ),
+            _par_sig_row(date_note, date_note, middle=date_note),
+        ]
+        sig_table = Table(sig_data, colWidths=[col_w, col_w, col_w])
+    else:
+        half_w = usable_w / 2
+        col_count = 2
+        sig_data = [
+            _par_sig_row(
+                Paragraph('Received by:', styles['ParSigHeader']),
+                Paragraph('Issued by:', styles['ParSigHeader']),
+            ),
+            _par_sig_row(sig_name(signatories['by_name']), sig_name(signatories['from_name'])),
+            _par_sig_row(end_user_note, custodian_note),
+            _par_sig_row(
+                sig_pos(signatories['by_position']),
+                sig_pos(signatories['from_position']),
+            ),
+            _par_sig_row(pos_note, pos_note),
+            _par_sig_row(sig_date(sig_date_by), sig_date(sig_date_from)),
+            _par_sig_row(date_note, date_note),
+        ]
+        sig_table = Table(sig_data, colWidths=[half_w, half_w])
+    sig_table.setStyle(_par_sig_table_style(len(sig_data) - 1, col_count=col_count))
     return [sig_table]
 
 
 def _par_body_table_elements(line_items, signatories, styles, usable_w, usable_h, sig_date_by, sig_date_from=None):
-    """Item grid + signature block as separate tables for correct 50/50 layout."""
-    half_w = usable_w / 2
+    """Item grid + signature block as separate tables for correct layout."""
     item_elements, layout = _par_item_table_elements(line_items, styles, usable_w, usable_h)
     sig_elements = _par_signature_elements(
-        signatories, styles, half_w, sig_date_by, sig_date_from=sig_date_from,
+        signatories, styles, usable_w, sig_date_by, sig_date_from=sig_date_from,
     )
     return item_elements + sig_elements, layout
 
@@ -523,30 +591,28 @@ def _par_estimated_content_height(item_count, blank_rows, blank_row_height):
 
 
 def _par_footer_elements(
-    site, styles, half_w, usable_h=None, content_height=None,
+    site, styles, usable_w,
     page_num=1, page_total=1,
 ):
-    """Footer title and page number, pinned near the bottom when space allows."""
-    elements = []
-    if usable_h is not None and content_height is not None:
-        gap = usable_h - content_height - PAR_FOOTER_BLOCK_HEIGHT
-        if gap > 4:
-            elements.append(Spacer(1, gap))
-    elements.append(Spacer(1, 0.2 * cm))
-    page_label = f'Page {page_num}/{page_total}'
+    """Compact professional footer directly under the signature block."""
+    elements = [Spacer(1, 0.25 * cm)]
+    half_w = usable_w / 2
+    page_label = f'Page {page_num} of {page_total}'
     footer = Table(
         [[
             Paragraph(site.par_header_title.title(), styles['ParFooter']),
-            Paragraph(page_label, styles['ParFooter']),
+            Paragraph(page_label, styles['ParFooterRight']),
         ]],
         colWidths=[half_w, half_w],
     )
     footer.setStyle(TableStyle([
+        ('LINEABOVE', (0, 0), (-1, 0), 0.5, colors.black),
         ('ALIGN', (0, 0), (0, 0), 'LEFT'),
         ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
         ('LEFTPADDING', (0, 0), (-1, -1), 0),
         ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-        ('TOPPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 6),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
     ]))
     elements.append(footer)
@@ -556,7 +622,6 @@ def _par_footer_elements(
 def _build_par_card_elements(par, styles, supply_officer=None, end_user=None, signatory_overrides=None):
     """Flowables for one PAR — COA Appendix 71 layout."""
     usable_w, usable_h = _par_usable_dimensions()
-    half_w = usable_w / 2
     site = SiteSettings.get_solo()
     sig_date_by = str(par.date_received)
     sig_date_from = str(par.date_issued)
@@ -575,17 +640,12 @@ def _build_par_card_elements(par, styles, supply_officer=None, end_user=None, si
         entity_name=par_entity_name(par=par),
         fund_cluster=par_fund_cluster_display(par=par),
     ))
-    body_elements, layout = _par_body_table_elements(
+    body_elements, _layout = _par_body_table_elements(
         line_items, signatories, styles, usable_w, usable_h,
         sig_date_by, sig_date_from=sig_date_from,
     )
     elements.extend(body_elements)
-    content_height = _par_estimated_content_height(
-        layout['item_count'], layout['blank_rows'], layout['blank_row_height'],
-    )
-    elements.extend(_par_footer_elements(
-        site, styles, half_w, usable_h=usable_h, content_height=content_height,
-    ))
+    elements.extend(_par_footer_elements(site, styles, usable_w))
     return elements
 
 
@@ -673,7 +733,6 @@ def _build_par_combined_elements(
 ):
     """One PAR form — all line items listed as rows in a single item table."""
     usable_w, usable_h = _par_usable_dimensions()
-    half_w = usable_w / 2
     site = SiteSettings.get_solo()
     if sig_date_by is None:
         sig_date_by = str(par.date_received) if par else str(_manila_today())
@@ -695,16 +754,13 @@ def _build_par_combined_elements(
         entity_name=entity_name,
         fund_cluster=fund_cluster,
     ))
-    body_elements, layout = _par_body_table_elements(
+    body_elements, _layout = _par_body_table_elements(
         line_items, signatories, styles, usable_w, usable_h,
         sig_date_by, sig_date_from=sig_date_from,
     )
     elements.extend(body_elements)
-    content_height = _par_estimated_content_height(
-        layout['item_count'], layout['blank_rows'], layout['blank_row_height'],
-    )
     elements.extend(_par_footer_elements(
-        site, styles, half_w, usable_h=usable_h, content_height=content_height,
+        site, styles, usable_w,
         page_num=page_num, page_total=page_total,
     ))
     return elements
@@ -1135,8 +1191,18 @@ def _ics_styles():
         name='IcsFooter',
         parent=styles['Normal'],
         fontSize=8,
-        textColor=colors.grey,
-        fontName='Helvetica-Oblique',
+        leading=10,
+        textColor=colors.HexColor('#333333'),
+        fontName='Helvetica',
+    ))
+    styles.add(ParagraphStyle(
+        name='IcsFooterRight',
+        parent=styles['Normal'],
+        fontSize=8,
+        leading=10,
+        alignment=2,
+        textColor=colors.HexColor('#333333'),
+        fontName='Helvetica',
     ))
     styles.add(ParagraphStyle(
         name='IcsSigValue',
@@ -1258,10 +1324,36 @@ def _ics_item_table_elements(line_items, styles, usable_w, usable_h):
     return [item_table], layout
 
 
-def _ics_signature_elements(signatories, styles, half_w, sig_date_by, sig_date_from=None):
-    """Received by / Received from — PAR-style signature block for ICS."""
+def _ics_sig_table_style(last_row, col_count=2):
+    """ICS signature block — boxed section with equal columns under the item grid."""
+    border = 0.75
+    return TableStyle([
+        ('FONTSIZE', (0, 0), (-1, last_row), 8),
+        ('ALIGN', (0, 0), (-1, 0), 'LEFT'),
+        ('ALIGN', (0, 1), (-1, last_row), 'CENTER'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BOX', (0, 0), (-1, last_row), border, colors.black),
+        ('LINEBEFORE', (1, 0), (-1, last_row), border, colors.black),
+        ('TOPPADDING', (0, 0), (-1, 0), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, 0), 2),
+        ('TOPPADDING', (0, 1), (-1, last_row), 2),
+        ('BOTTOMPADDING', (0, 1), (-1, last_row), 2),
+        ('LEFTPADDING', (0, 0), (-1, -1), 5),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        ('MINHEIGHT', (0, 1), (-1, 1), 20),
+        ('MINHEIGHT', (0, 2), (-1, 2), 12),
+        ('MINHEIGHT', (0, 3), (-1, 3), 16),
+        ('MINHEIGHT', (0, 4), (-1, 4), 10),
+        ('MINHEIGHT', (0, 5), (-1, 5), 14),
+        ('MINHEIGHT', (0, 6), (-1, 6), 10),
+    ])
+
+
+def _ics_signature_elements(signatories, styles, usable_w, sig_date_by, sig_date_from=None):
+    """Received by [/ Noted by] / Received from — ICS signature block."""
     if sig_date_from is None:
         sig_date_from = sig_date_by
+    has_head = bool((signatories.get('head_name') or '').strip())
     sig_name = lambda n: Paragraph(
         f'<u>{escape((n or "").upper())}</u>', styles['IcsSigValue'],
     )
@@ -1271,38 +1363,59 @@ def _ics_signature_elements(signatories, styles, half_w, sig_date_by, sig_date_f
     sig_date = lambda d: Paragraph(
         f'<u>{escape(_par_sig_date_display(d))}</u>', styles['IcsSigValue'],
     )
-    sig_data = [
-        [
-            Paragraph('Received by:', styles['IcsSigHeader']),
-            Paragraph('Received from:', styles['IcsSigHeader']),
-        ],
-        [sig_name(signatories['by_name']), sig_name(signatories['from_name'])],
-        [
-            Paragraph('Signature Over Printed Name', styles['IcsSigNote']),
-            Paragraph('Signature Over Printed Name', styles['IcsSigNote']),
-        ],
-        [sig_pos(signatories['by_position']), sig_pos(signatories['from_position'])],
-        [
-            Paragraph('Position/Office', styles['IcsSigNote']),
-            Paragraph('Position/Office', styles['IcsSigNote']),
-        ],
-        [sig_date(sig_date_by), sig_date(sig_date_from)],
-        [
-            Paragraph('Date', styles['IcsSigNote']),
-            Paragraph('Date', styles['IcsSigNote']),
-        ],
-    ]
-    sig_table = Table(sig_data, colWidths=[half_w, half_w])
-    sig_table.setStyle(_par_sig_table_style(len(sig_data) - 1))
+    note = Paragraph('Signature Over Printed Name', styles['IcsSigNote'])
+    pos_note = Paragraph('Position/Office', styles['IcsSigNote'])
+    date_note = Paragraph('Date', styles['IcsSigNote'])
+    if has_head:
+        col_w = usable_w / 3
+        col_count = 3
+        sig_data = [
+            [
+                Paragraph('Received by:', styles['IcsSigHeader']),
+                Paragraph('Noted by:', styles['IcsSigHeader']),
+                Paragraph('Received from:', styles['IcsSigHeader']),
+            ],
+            [
+                sig_name(signatories['by_name']),
+                sig_name(signatories['head_name']),
+                sig_name(signatories['from_name']),
+            ],
+            [note, note, note],
+            [
+                sig_pos(signatories['by_position']),
+                sig_pos(signatories['head_position']),
+                sig_pos(signatories['from_position']),
+            ],
+            [pos_note, pos_note, pos_note],
+            [sig_date(sig_date_by), sig_date(sig_date_by), sig_date(sig_date_from)],
+            [date_note, date_note, date_note],
+        ]
+        sig_table = Table(sig_data, colWidths=[col_w, col_w, col_w])
+    else:
+        half_w = usable_w / 2
+        col_count = 2
+        sig_data = [
+            [
+                Paragraph('Received by:', styles['IcsSigHeader']),
+                Paragraph('Received from:', styles['IcsSigHeader']),
+            ],
+            [sig_name(signatories['by_name']), sig_name(signatories['from_name'])],
+            [note, note],
+            [sig_pos(signatories['by_position']), sig_pos(signatories['from_position'])],
+            [pos_note, pos_note],
+            [sig_date(sig_date_by), sig_date(sig_date_from)],
+            [date_note, date_note],
+        ]
+        sig_table = Table(sig_data, colWidths=[half_w, half_w])
+    sig_table.setStyle(_ics_sig_table_style(len(sig_data) - 1, col_count=col_count))
     return [sig_table]
 
 
 def _ics_body_table_elements(line_items, signatories, styles, usable_w, usable_h, sig_date_by, sig_date_from=None):
-    """Item grid + signature block as separate tables for correct 50/50 layout."""
-    half_w = usable_w / 2
+    """Item grid + signature block as separate tables for correct layout."""
     item_elements, layout = _ics_item_table_elements(line_items, styles, usable_w, usable_h)
     sig_elements = _ics_signature_elements(
-        signatories, styles, half_w, sig_date_by, sig_date_from=sig_date_from,
+        signatories, styles, usable_w, sig_date_by, sig_date_from=sig_date_from,
     )
     return item_elements + sig_elements, layout
 
@@ -1318,30 +1431,28 @@ def _ics_estimated_content_height(item_count, blank_rows, blank_row_height):
 
 
 def _ics_footer_elements(
-    styles, half_w, usable_h=None, content_height=None,
+    styles, usable_w,
     page_num=1, page_total=1,
 ):
-    """Footer title and page number, pinned near the bottom when space allows."""
-    elements = []
-    if usable_h is not None and content_height is not None:
-        gap = usable_h - content_height - ICS_FOOTER_BLOCK_HEIGHT
-        if gap > 4:
-            elements.append(Spacer(1, gap))
-    elements.append(Spacer(1, 0.2 * cm))
-    page_label = f'Page {page_num}/{page_total}'
+    """Compact professional footer directly under the signature block."""
+    elements = [Spacer(1, 0.25 * cm)]
+    half_w = usable_w / 2
+    page_label = f'Page {page_num} of {page_total}'
     footer = Table(
         [[
             Paragraph('Inventory Custodian Slip', styles['IcsFooter']),
-            Paragraph(page_label, styles['IcsFooter']),
+            Paragraph(page_label, styles['IcsFooterRight']),
         ]],
         colWidths=[half_w, half_w],
     )
     footer.setStyle(TableStyle([
+        ('LINEABOVE', (0, 0), (-1, 0), 0.5, colors.black),
         ('ALIGN', (0, 0), (0, 0), 'LEFT'),
         ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
         ('LEFTPADDING', (0, 0), (-1, -1), 0),
         ('RIGHTPADDING', (0, 0), (-1, -1), 0),
-        ('TOPPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 6),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
     ]))
     elements.append(footer)
@@ -1367,6 +1478,36 @@ def _ics_supplier_block(site, ics):
     }
 
 
+def _ics_assignee_and_head(ics):
+    """
+    Resolve ICS assignee (Received by) and optional JO/COS Head (Noted by).
+
+    Prefers the equipment's current assigned user; falls back to stored received_by.
+    """
+    item = (
+        ics.items
+        .select_related(
+            'equipment__assigned_user__role',
+            'equipment__assigned_user__department',
+            'equipment__assigned_user__head',
+            'equipment__assigned_user__head__role',
+            'equipment__assigned_user__head__department',
+            'ics__received_by__role',
+            'ics__received_by__department',
+            'ics__received_by__head',
+            'ics__received_by__head__role',
+            'ics__received_by__head__department',
+        )
+        .first()
+    )
+    assignee = None
+    if item and item.equipment_id and item.equipment.assigned_user_id:
+        assignee = item.equipment.assigned_user
+    if assignee is None:
+        assignee = ics.received_by
+    return assignee, resolve_jo_cos_head(assignee)
+
+
 def _build_ics_card_elements(ics, styles):
     """Flowables for one ICS (Appendix 59) — COA Circular 2022-004 layout."""
     return _build_ics_group_elements([ics], styles)
@@ -1378,12 +1519,16 @@ def _build_ics_group_elements(
     """Flowables for one ICS page — single slip or combined same-entity group."""
     primary = ics_group[0]
     usable_w, usable_h = _ics_usable_dimensions()
-    half_w = usable_w / 2
     elements = []
 
     site = SiteSettings.get_solo()
-    received_by = primary.received_by
+    received_by, head = _ics_assignee_and_head(primary)
     received_from = primary.received_from or resolve_supply_officer(None)
+    by_position = (
+        _user_office(received_by)
+        or primary.received_by_position
+        or site.ics_received_by_position
+    )
     signatories = {
         'by_name': (
             (received_by.get_full_name() if received_by else '')
@@ -1393,16 +1538,14 @@ def _build_ics_group_elements(
             (received_from.get_full_name() if received_from else '')
             or site.ics_received_from_name
         ),
-        'by_position': (
-            primary.received_by_position
-            or _user_office(received_by)
-            or site.ics_received_by_position
-        ),
+        'by_position': by_position,
         'from_position': (
             primary.received_from_position
             or _user_office(received_from)
             or site.ics_received_from_position
         ),
+        'head_name': (head.get_full_name() if head else '') or '',
+        'head_position': _user_office(head) if head else '',
     }
     sig_date_by = str(primary.date_received_by or primary.date or _manila_today())
     sig_date_from = str(primary.date_received_from or primary.date or _manila_today())
@@ -1474,16 +1617,13 @@ def _build_ics_group_elements(
     elements.append(header_table)
 
     items = line_items if line_items is not None else _ics_line_items_from_group(ics_group)
-    body_elements, layout = _ics_body_table_elements(
+    body_elements, _layout = _ics_body_table_elements(
         items, signatories, styles, usable_w, usable_h,
         sig_date_by, sig_date_from=sig_date_from,
     )
     elements.extend(body_elements)
-    content_height = _ics_estimated_content_height(
-        layout['item_count'], layout['blank_rows'], layout['blank_row_height'],
-    )
     elements.extend(_ics_footer_elements(
-        styles, half_w, usable_h=usable_h, content_height=content_height,
+        styles, usable_w,
         page_num=page_num, page_total=page_total,
     ))
     return elements

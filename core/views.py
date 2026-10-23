@@ -17,16 +17,26 @@ from .models import AuditLog, Notification
 User = get_user_model()
 
 
+def _parse_date(raw):
+    """Parse YYYY-MM-DD from the query string, or return None."""
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except (ValueError, TypeError):
+        return None
+
+
 def _resolve_period(request):
     """Resolve the dashboard time filter from the query string.
 
     Returns a dict with the active period, the [start, end) date bounds (None
     for "all time"), a human label, and the default values used to pre-fill the
-    week / month / year pickers.
+    week / month / year / custom pickers.
     """
     today = timezone.localdate()
     period = request.GET.get('period', 'all')
-    if period not in ('all', 'week', 'month', 'year'):
+    if period not in ('all', 'week', 'month', 'year', 'custom'):
         period = 'all'
 
     # Default picker values (used even when a period is inactive).
@@ -34,6 +44,8 @@ def _resolve_period(request):
     default_week = f'{iso.year}-W{iso.week:02d}'
     default_month = f'{today.year}-{today.month:02d}'
     default_year = today.year
+    default_date_from = today.replace(day=1).isoformat()
+    default_date_to = today.isoformat()
 
     start = end = None
     label = 'All time'
@@ -80,6 +92,19 @@ def _resolve_period(request):
         default_year = y
         label = str(y)
 
+    elif period == 'custom':
+        start = _parse_date(request.GET.get('date_from', '')) or today.replace(day=1)
+        end_inclusive = _parse_date(request.GET.get('date_to', '')) or today
+        if end_inclusive < start:
+            start, end_inclusive = end_inclusive, start
+        end = end_inclusive + timedelta(days=1)  # half-open [start, end)
+        default_date_from = start.isoformat()
+        default_date_to = end_inclusive.isoformat()
+        if start == end_inclusive:
+            label = start.strftime('%b %d, %Y')
+        else:
+            label = f'{start.strftime("%b %d, %Y")} – {end_inclusive.strftime("%b %d, %Y")}'
+
     return {
         'period': period,
         'start': start,
@@ -88,6 +113,8 @@ def _resolve_period(request):
         'default_week': default_week,
         'default_month': default_month,
         'default_year': default_year,
+        'default_date_from': default_date_from,
+        'default_date_to': default_date_to,
     }
 
 
@@ -103,12 +130,12 @@ def _daily_registration_counts(queryset, start, end):
     return grouped
 
 
-def _registration_trend(queryset, period, start):
+def _registration_trend(queryset, period, start, end=None):
     """Build the trend chart series adapted to the active period.
 
     Returns (labels, values, dataset_label). "All time" shows the cumulative
     total over the last 12 months; filtered periods show new registrations per
-    day (week / month) or per month (year).
+    day (week / month / short custom) or per month (year / long custom).
     """
     if period == 'week':
         days = [start + timedelta(days=i) for i in range(7)]
@@ -118,10 +145,10 @@ def _registration_trend(queryset, period, start):
         return labels, values, 'New Registrations'
 
     if period == 'month':
-        end = date(start.year + 1, 1, 1) if start.month == 12 else date(start.year, start.month + 1, 1)
-        num_days = (end - start).days
+        month_end = date(start.year + 1, 1, 1) if start.month == 12 else date(start.year, start.month + 1, 1)
+        num_days = (month_end - start).days
         days = [start + timedelta(days=i) for i in range(num_days)]
-        counts = _daily_registration_counts(queryset, start, end)
+        counts = _daily_registration_counts(queryset, start, month_end)
         labels = [d.strftime('%d') for d in days]
         values = [counts.get(d, 0) for d in days]
         return labels, values, 'New Registrations'
@@ -129,6 +156,25 @@ def _registration_trend(queryset, period, start):
     if period == 'year':
         months = [(start.year, m) for m in range(1, 13)]
         labels = [date(y, m, 1).strftime('%b') for y, m in months]
+        values = monthly_counts(queryset, 'created_at', months)
+        return labels, values, 'New Registrations'
+
+    if period == 'custom' and start is not None and end is not None:
+        num_days = (end - start).days
+        if num_days <= 62:
+            days = [start + timedelta(days=i) for i in range(num_days)]
+            counts = _daily_registration_counts(queryset, start, end)
+            labels = [d.strftime('%b %d') for d in days]
+            values = [counts.get(d, 0) for d in days]
+            return labels, values, 'New Registrations'
+        # Longer custom ranges: one bar per calendar month touched.
+        months = []
+        cursor = date(start.year, start.month, 1)
+        last = end - timedelta(days=1)
+        while cursor <= last:
+            months.append((cursor.year, cursor.month))
+            cursor = date(cursor.year + 1, 1, 1) if cursor.month == 12 else date(cursor.year, cursor.month + 1, 1)
+        labels = [date(y, m, 1).strftime('%b %Y') for y, m in months]
         values = monthly_counts(queryset, 'created_at', months)
         return labels, values, 'New Registrations'
 
@@ -178,7 +224,7 @@ def dashboard(request):
     }
 
     trend_labels, trend_values, trend_dataset_label = _registration_trend(
-        equipment_qs, flt['period'], flt['start']
+        equipment_qs, flt['period'], flt['start'], flt['end']
     )
 
     office_data = list(
@@ -208,6 +254,17 @@ def dashboard(request):
         ).values('name', 'pk')
     }
 
+    # Department Head: lists of staff and equipment in their office
+    dept_staff = []
+    dept_equipment = []
+    if request.user.sees_department_scope():
+        dept_staff = list(request.user.department_member_queryset())
+        dept_equipment = list(
+            equipment_qs.select_related(
+                'assigned_user', 'property_status', 'category',
+            ).order_by('property_number')[:100]
+        )
+
     context = {
         'total_equipment': total_equipment,
         'available': available,
@@ -223,12 +280,16 @@ def dashboard(request):
         'trend_dataset_label': trend_dataset_label,
         'office_chart': json.dumps(office_chart),
         'category_chart': json.dumps(category_chart),
+        'dept_staff': dept_staff,
+        'dept_equipment': dept_equipment,
         # Filter state
         'period': flt['period'],
         'period_label': flt['label'],
         'period_value_week': flt['default_week'],
         'period_value_month': flt['default_month'],
         'period_value_year': flt['default_year'],
+        'period_value_date_from': flt['default_date_from'],
+        'period_value_date_to': flt['default_date_to'],
     }
     return render(request, 'core/dashboard.html', context)
 

@@ -130,9 +130,11 @@ EMAIL_PORT = int(os.environ.get('MAIL_PORT', '587'))
 EMAIL_USE_TLS = os.environ.get('MAIL_USE_TLS', 'True').lower() == 'true'
 EMAIL_HOST_USER = os.environ.get('MAIL_USERNAME', 'habervincent21@gmail.com')
 EMAIL_HOST_PASSWORD = os.environ.get('MAIL_PASSWORD', 'rudl msmx qphm kuln')
+# Address only (or Name <addr>); display name is overridden at send time
+# from SiteSettings.site_short_name so emails match the configured system name.
 DEFAULT_FROM_EMAIL = os.environ.get(
     'MAIL_DEFAULT_SENDER',
-    'MUNICIPALITY OF SUDIPEN <habervincent21@gmail.com>',
+    'habervincent21@gmail.com',
 )
 
 # Daily report recipients

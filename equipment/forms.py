@@ -74,13 +74,36 @@ class EquipmentRepairForm(forms.ModelForm):
         return amount
 
 
+def active_users_for_department(department, *, include_user=None):
+    """Active users registered to a department (office), for assignment pickers."""
+    active = User.objects.filter(is_active=True)
+    department_id = getattr(department, 'pk', department)
+    if not department_id:
+        qs = active.none()
+    else:
+        qs = active.filter(department_id=department_id)
+
+    include_pk = getattr(include_user, 'pk', include_user) if include_user else None
+    if include_pk and not qs.filter(pk=include_pk).exists():
+        qs = active.filter(Q(pk__in=qs.values_list('pk', flat=True)) | Q(pk=include_pk))
+
+    return qs.order_by('first_name', 'last_name', 'username')
+
+
 class AssignUserForm(forms.Form):
     assigned_user = forms.ModelChoiceField(
-        queryset=User.objects.filter(is_active=True).order_by('first_name', 'last_name', 'username'),
+        queryset=User.objects.none(),
         required=False,
         empty_label='Unassigned',
         widget=forms.Select(attrs={'class': 'form-select'}),
     )
+
+    def __init__(self, *args, department=None, include_user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['assigned_user'].queryset = active_users_for_department(
+            department,
+            include_user=include_user,
+        )
 
 
 class UpdatePropertyStatusForm(forms.Form):
@@ -129,7 +152,7 @@ class EquipmentForm(forms.ModelForm):
             'qr_code', 'created_at', 'updated_at', 'registration_batch',
             'classification', 'coa_account_code', 'expected_lifespan_years', 'fund',
             'status', 'current_location', 'condition_score', 'utilization_percent',
-            'maintenance_schedule', 'last_inspection_date',
+            'maintenance_schedule', 'last_inspection_date', 'depreciation_rate',
         )
         widgets = {
             'purchase_date': forms.DateInput(attrs={
@@ -170,19 +193,18 @@ class EquipmentForm(forms.ModelForm):
             self.fields['property_number'].widget.attrs.update({
                 'class': 'form-control',
                 'readonly': 'readonly',
-                'placeholder': '2027-05-01-001-HRMO',
+                'placeholder': '2026-05-11-002-XX',
                 'id': 'id_property_number',
             })
             # Validated in clean(); readonly fields are often empty on first paint.
             self.fields['property_number'].required = False
-        if not self.is_create:
-            self.fields.pop('assigned_user', None)
-            self.fields.pop('property_status', None)
-        elif 'property_status' in self.fields:
-            default_property_status = PropertyStatus.default_for_new_equipment()
-            self.fields['property_status'].initial = default_property_status.pk
-            self.fields['property_status'].widget = forms.HiddenInput()
-            self.fields['property_status'].required = False
+        if self.is_create:
+            self.fields.pop('disposal_reason', None)
+            if 'property_status' in self.fields:
+                default_property_status = PropertyStatus.default_for_new_equipment()
+                self.fields['property_status'].initial = default_property_status.pk
+                self.fields['property_status'].widget = forms.HiddenInput()
+                self.fields['property_status'].required = False
         field_labels = {
             'name': 'Article/Item Name',
             'quantity': 'Quantity',
@@ -190,6 +212,9 @@ class EquipmentForm(forms.ModelForm):
             'acquisition_cost': 'Unit Value',
             'purchase_date': 'Date Acquired',
             'department': 'Location',
+            'property_status': 'Property status',
+            'assigned_user': 'Assigned user',
+            'disposal_reason': 'Disposal reason',
         }
         for name, label in field_labels.items():
             if name in self.fields:
@@ -221,10 +246,42 @@ class EquipmentForm(forms.ModelForm):
                 field.widget.attrs['class'] = 'form-select'
                 field.widget.attrs['id'] = 'id_department'
             elif name == 'assigned_user':
-                field.queryset = User.objects.filter(is_active=True).order_by('first_name', 'last_name', 'username')
+                department = None
+                if self.data.get('department'):
+                    department = self.data.get('department')
+                elif self.initial.get('department'):
+                    department = self.initial.get('department')
+                elif getattr(self.instance, 'department_id', None):
+                    department = self.instance.department_id
+                include_user = getattr(self.instance, 'assigned_user_id', None)
+                field.queryset = active_users_for_department(
+                    department,
+                    include_user=include_user,
+                )
                 field.empty_label = 'Unassigned'
                 field.required = False
                 field.widget.attrs['class'] = 'form-select'
+                field.widget.attrs['id'] = 'id_assigned_user'
+            elif name == 'property_status' and not self.is_create:
+                field.queryset = PropertyStatus.objects.filter(
+                    status=PropertyStatus.STATUS_ACTIVE,
+                ).order_by('name')
+                field.empty_label = '—'
+                field.required = False
+                field.widget.attrs.update({
+                    'class': 'form-select',
+                    'id': 'propertyStatusSelect',
+                })
+            elif name == 'disposal_reason':
+                field.queryset = DisposalReason.objects.filter(
+                    status=DisposalReason.STATUS_ACTIVE,
+                ).order_by('sort_order', 'name')
+                field.empty_label = '— Select disposal reason —'
+                field.required = False
+                field.widget.attrs.update({
+                    'class': 'form-select',
+                    'id': 'disposalReasonSelect',
+                })
             elif name == 'mode_of_procurement':
                 field.queryset = ModeOfProcurement.objects.filter(status=ModeOfProcurement.STATUS_ACTIVE)
                 field.empty_label = 'Select Mode of Procurement'
@@ -308,11 +365,18 @@ class EquipmentForm(forms.ModelForm):
 
             if not self.is_bound and 'property_number' in self.fields:
                 from django.utils import timezone
-                preview = preview_property_number(
-                    acquisition_cost=0,
-                    purchase_date=timezone.now().date().isoformat(),
-                )
-                self.fields['property_number'].initial = preview['property_number']
+                category_id = self.initial.get('category') or None
+                if category_id:
+                    preview = preview_property_number(
+                        acquisition_cost=0,
+                        purchase_date=timezone.now().date().isoformat(),
+                        category_id=category_id,
+                    )
+                    self.fields['property_number'].initial = preview['property_number']
+                else:
+                    # Series is assigned from the category. Leave the field blank
+                    # until a category is selected.
+                    self.fields['property_number'].initial = ''
 
     def clean_name(self):
         name = normalize_equipment_name(self.cleaned_data.get('name', ''))
@@ -345,7 +409,26 @@ class EquipmentForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+
+        assigned_user = cleaned_data.get('assigned_user')
+        department = cleaned_data.get('department')
+        if assigned_user and department and assigned_user.department_id != department.pk:
+            self.add_error(
+                'assigned_user',
+                'Assigned user must belong to the selected Office / Department.',
+            )
+
         if not self.is_create:
+            property_status = cleaned_data.get('property_status')
+            disposal_reason = cleaned_data.get('disposal_reason')
+            if PropertyStatus.is_dispose(property_status):
+                if not disposal_reason:
+                    self.add_error(
+                        'disposal_reason',
+                        'Select a disposal reason when property status is Disposed.',
+                    )
+            else:
+                cleaned_data['disposal_reason'] = None
             return cleaned_data
 
         category = cleaned_data.get('category')
@@ -653,6 +736,13 @@ class EquipmentFilterForm(forms.Form):
         widget=forms.Select(attrs={'class': 'form-select'}),
         label='Equipment Type',
     )
+    department = forms.ModelChoiceField(
+        required=False,
+        queryset=Department.objects.none(),
+        empty_label='All Departments',
+        widget=forms.Select(attrs={'class': 'form-select'}),
+        label='Department',
+    )
     property_status = forms.ModelChoiceField(
         required=False,
         queryset=PropertyStatus.objects.filter(status=PropertyStatus.STATUS_ACTIVE),
@@ -740,8 +830,28 @@ class EquipmentFilterForm(forms.Form):
             .order_by('name')
         )
 
+        equipment_scope = Equipment.objects.all()
+        if user and user.sees_department_scope():
+            equipment_scope = equipment_scope.filter(department_id=user.department_id)
+        elif user and not user.sees_full_equipment_list():
+            equipment_scope = equipment_scope.filter(assigned_user=user)
+
+        department_ids = (
+            equipment_scope
+            .exclude(department_id__isnull=True)
+            .values_list('department_id', flat=True)
+            .distinct()
+        )
+        self.fields['department'].queryset = (
+            Department.objects.filter(pk__in=department_ids)
+            .order_by('code', 'name')
+        )
+        self.fields['department'].label_from_instance = (
+            lambda obj: obj.display_label if hasattr(obj, 'display_label') else str(obj)
+        )
+
         assigned_ids = (
-            Equipment.objects
+            equipment_scope
             .exclude(assigned_user__isnull=True)
             .values_list('assigned_user_id', flat=True)
             .distinct()
@@ -750,7 +860,9 @@ class EquipmentFilterForm(forms.Form):
             User.objects.filter(is_active=True, pk__in=assigned_ids)
             .order_by('first_name', 'last_name', 'username')
         )
-        if user and not user.sees_full_equipment_list():
+        if user and user.sees_department_scope():
+            assigned_qs = assigned_qs.filter(department_id=user.department_id)
+        elif user and not user.sees_full_equipment_list():
             assigned_qs = assigned_qs.filter(pk=user.pk)
         choices = [
             ('', 'All Assigned Users'),

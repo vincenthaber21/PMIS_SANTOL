@@ -4,6 +4,7 @@ import re
 import datetime
 import hashlib
 from decimal import Decimal
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.conf import settings
 from django.utils import timezone
@@ -373,6 +374,19 @@ class Equipment(models.Model):
     estimated_useful_life = models.PositiveIntegerField(
         default=5, help_text='COA estimated useful life in years',
     )
+    depreciation_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal('0')), MaxValueValidator(Decimal('100'))],
+        verbose_name='Rate of Depreciation (%)',
+        help_text=(
+            'Straight-line rate printed on the PPE ledger card (Appendix 70). '
+            'Leave blank to use 100 ÷ useful life. '
+            'Annual depreciation is the depreciable amount multiplied by this rate.'
+        ),
+    )
     criterion_future_benefits = models.BooleanField(
         default=True, verbose_name='Probable future economic benefits',
     )
@@ -723,6 +737,19 @@ class Equipment(models.Model):
                 self.qr_code = source.qr_code
         except Exception:
             pass
+
+    @property
+    def depreciation_rate_label(self):
+        """Effective Rate of Depreciation for display, e.g. ``20%``."""
+        from .ppe_ledger import format_rate_percent, resolve_depreciation_rate
+
+        rate, is_custom = resolve_depreciation_rate(self)
+        label = format_rate_percent(rate)
+        if not label:
+            return '—'
+        if is_custom:
+            return f'{label} (custom)'
+        return label
 
     @property
     def coa_cost(self):

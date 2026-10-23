@@ -302,17 +302,36 @@
       </p>
       <div class="dash-hero-meta">
         <span class="dash-chip">
+          <i class="bi bi-shield-check"></i>
+          Role <strong>{{ user.role|default:"Not assigned" }}</strong>
+        </span>
+        <span class="dash-chip">
+          <i class="bi bi-building"></i>
+          Department <strong>{{ user.department|default:"Not assigned" }}</strong>
+        </span>
+        {% if user.is_jo_or_cos %}
+        <span class="dash-chip">
+          <i class="bi bi-person-badge"></i>
+          Head <strong>{% if user.head %}{{ user.head.get_full_name|default:user.head.username }}{% else %}Not linked{% endif %}</strong>
+        </span>
+        {% endif %}
+        <span class="dash-chip">
           <i class="bi bi-calendar3"></i>
           Showing <strong>{{ period_label }}</strong>
         </span>
-        {% if not user.sees_full_dashboard %}
+        {% if user.sees_department_scope %}
+        <span class="dash-chip">
+          <i class="bi bi-people-fill"></i>
+          <strong>Your department overview</strong>
+        </span>
+        {% elif not user.sees_full_dashboard %}
         <span class="dash-chip">
           <i class="bi bi-person-fill-lock"></i>
           <strong>Your assigned property only</strong>
         </span>
         {% endif %}
         <span class="dash-chip">
-          <i class="bi bi-building"></i>
+          <i class="bi bi-box-seam"></i>
           {{ total_property }} total item{{ total_property|pluralize }}
         </span>
       </div>
@@ -339,23 +358,36 @@
   <div>
     <label for="period-select" class="form-label">Period</label>
     <select name="period" id="period-select" class="form-select">
-      <option value="all"   {% if period == 'all' %}selected{% endif %}>All time</option>
-      <option value="week"  {% if period == 'week' %}selected{% endif %}>Week</option>
-      <option value="month" {% if period == 'month' %}selected{% endif %}>Month</option>
-      <option value="year"  {% if period == 'year' %}selected{% endif %}>Year</option>
+      <option value="all"    {% if period == 'all' %}selected{% endif %}>All time</option>
+      <option value="week"   {% if period == 'week' %}selected{% endif %}>Week</option>
+      <option value="month"  {% if period == 'month' %}selected{% endif %}>Month</option>
+      <option value="year"   {% if period == 'year' %}selected{% endif %}>Year</option>
+      <option value="custom" {% if period == 'custom' %}selected{% endif %}>Custom date</option>
     </select>
   </div>
-  <div data-period-input="week" {% if period != 'week' %}hidden{% endif %}>
+  <div data-period-input="week" class="{% if period != 'week' %}d-none{% endif %}">
     <label for="filter-week" class="form-label">Select week</label>
     <input type="week" id="filter-week" name="week" value="{{ period_value_week }}" class="form-control">
   </div>
-  <div data-period-input="month" {% if period != 'month' %}hidden{% endif %}>
+  <div data-period-input="month" class="{% if period != 'month' %}d-none{% endif %}">
     <label for="filter-month" class="form-label">Select month</label>
     <input type="month" id="filter-month" name="month" value="{{ period_value_month }}" class="form-control">
   </div>
-  <div data-period-input="year" {% if period != 'year' %}hidden{% endif %}>
+  <div data-period-input="year" class="{% if period != 'year' %}d-none{% endif %}">
     <label for="filter-year" class="form-label">Select year</label>
     <input type="number" id="filter-year" name="year" min="2000" max="2100" value="{{ period_value_year }}" class="form-control" style="width:8rem;">
+  </div>
+  <div data-period-input="custom" class="{% if period != 'custom' %}d-none{% endif %}">
+    <div class="d-flex flex-wrap align-items-end gap-3">
+      <div>
+        <label for="filter-date-from" class="form-label">From</label>
+        <input type="date" id="filter-date-from" name="date_from" value="{{ period_value_date_from }}" class="form-control">
+      </div>
+      <div>
+        <label for="filter-date-to" class="form-label">To</label>
+        <input type="date" id="filter-date-to" name="date_to" value="{{ period_value_date_to }}" class="form-control">
+      </div>
+    </div>
   </div>
   <div class="d-flex flex-wrap gap-2">
     <button type="submit" class="btn btn-primary">Apply</button>
@@ -431,6 +463,113 @@
     </a>
   </div>
 </div>
+
+{% if user.sees_department_scope %}
+<!-- Department Head overview -->
+<div class="section-title"><i class="bi bi-diagram-3"></i> Your Department — {{ user.department }}</div>
+<div class="row g-4 mb-4">
+  <div class="col-12 col-lg-5">
+    <div class="card h-100">
+      <div class="card-header py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div>
+          <div class="card-title-row mb-0">
+            <span class="chart-icon"><i class="bi bi-people-fill"></i></span>
+            Department Staff
+          </div>
+          <span class="card-subtitle">{{ dept_staff|length }} member{{ dept_staff|length|pluralize }} in your office</span>
+        </div>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-hover mb-0 align-middle">
+            <thead class="table-light">
+              <tr>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for member in dept_staff %}
+              <tr {% if member.pk == user.pk %}class="table-primary"{% endif %}>
+                <td>
+                  <strong>{{ member.get_full_name|default:member.username }}</strong>
+                  {% if member.pk == user.pk %}<span class="badge bg-secondary ms-1">You</span>{% endif %}
+                  {% if member.is_jo_or_cos and member.head_id == user.pk %}
+                  <div class="small text-muted">Reports to you</div>
+                  {% endif %}
+                </td>
+                <td><span class="badge bg-primary">{{ member.role|default:"—" }}</span></td>
+                <td>
+                  {% if member.is_active %}<span class="badge bg-success">Active</span>
+                  {% else %}<span class="badge bg-secondary">Inactive</span>{% endif %}
+                </td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="3" class="text-center text-muted py-4">No staff assigned to this department.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-12 col-lg-7">
+    <div class="card h-100">
+      <div class="card-header py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div>
+          <div class="card-title-row mb-0">
+            <span class="chart-icon"><i class="bi bi-pc-display"></i></span>
+            Department Equipment
+          </div>
+          <span class="card-subtitle">{{ total_property }} item{{ total_property|pluralize }} in {{ user.department }}</span>
+        </div>
+        <a href="{% url 'equipment:list' %}" class="btn btn-sm btn-outline-primary">View all</a>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-hover mb-0 align-middle">
+            <thead class="table-light">
+              <tr>
+                <th>Property No.</th>
+                <th>Name</th>
+                <th>Assigned to</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for eq in dept_equipment %}
+              <tr>
+                <td>
+                  <a href="{% url 'equipment:detail' eq.pk %}">{{ eq.property_number }}</a>
+                </td>
+                <td>{{ eq.display_name|default:eq.name }}</td>
+                <td>
+                  {% if eq.assigned_user %}
+                  {{ eq.assigned_user.get_full_name|default:eq.assigned_user.username }}
+                  {% else %}
+                  <span class="text-muted">Unassigned</span>
+                  {% endif %}
+                </td>
+                <td>
+                  {% if eq.property_status %}
+                  <span class="badge bg-secondary">{{ eq.property_status }}</span>
+                  {% else %}
+                  <span class="text-muted">—</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4" class="text-center text-muted py-4">No equipment registered under this department.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
 
 <!-- Analytics -->
 <div class="section-title"><i class="bi bi-bar-chart-line"></i> Analytics</div>
@@ -517,6 +656,22 @@
 
 {% block extra_js %}
 <script>
+(function () {
+  const select = document.getElementById('period-select');
+  if (!select) return;
+  const inputs = document.querySelectorAll('[data-period-input]');
+  function sync() {
+    const value = select.value;
+    inputs.forEach((el) => {
+      const active = el.getAttribute('data-period-input') === value;
+      el.classList.toggle('d-none', !active);
+    });
+  }
+  select.addEventListener('change', sync);
+  sync();
+})();
+</script>
+<script>
 const propertyStatusData = {{ property_status_data|safe }};
 const trendLabels = {{ trend_labels|safe }};
 const trendValues = {{ trend_values|safe }};
@@ -524,18 +679,6 @@ const trendDatasetLabel = "{{ trend_dataset_label|escapejs }}";
 const officeChartData = {{ office_chart|safe }};
 const categoryChartData = {{ category_chart|safe }};
 
-(function () {
-  const select = document.getElementById('period-select');
-  if (!select) return;
-  const inputs = document.querySelectorAll('[data-period-input]');
-  function sync() {
-    inputs.forEach((el) => {
-      el.hidden = el.getAttribute('data-period-input') !== select.value;
-    });
-  }
-  select.addEventListener('change', sync);
-  sync();
-})();
 
 const chartFont = { family: "'Inter', sans-serif" };
 const gridColor = 'rgba(148, 163, 184, 0.18)';

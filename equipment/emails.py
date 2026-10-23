@@ -2,7 +2,6 @@
 import logging
 import os
 
-from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -39,7 +38,7 @@ def _send_email(user, subject, text_template, html_template, context):
         message = EmailMultiAlternatives(
             subject=subject,
             body=text_body,
-            from_email=settings.DEFAULT_FROM_EMAIL,
+            from_email=site.get_from_email(),
             to=[user.email],
         )
         message.attach_alternative(html_body, 'text/html')

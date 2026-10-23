@@ -254,7 +254,7 @@
             <th>P.O. #</th>
             <th>Date</th>
             <th>Amount</th>
-            <th>Received By</th>
+            <th>Assigned To</th>
             <th>Status</th>
             <th class="text-end">Actions</th>
           </tr>
@@ -298,10 +298,10 @@
             </td>
             <td>
               <small>
-                {% if ics %}
-                {{ ics.received_by.get_full_name|default:ics.received_by.username }}
-                {% elif eq.assigned_user %}
+                {% if eq.assigned_user %}
                 {{ eq.assigned_user.get_full_name|default:eq.assigned_user.username }}
+                {% elif ics and ics.received_by %}
+                {{ ics.received_by.get_full_name|default:ics.received_by.username }}
                 {% else %}—{% endif %}
               </small>
             </td>

@@ -1,7 +1,6 @@
 """Email helpers for account notifications."""
 import logging
 
-from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
 
@@ -31,7 +30,7 @@ def send_account_created_email(user, password, login_url):
         message = EmailMultiAlternatives(
             subject=subject,
             body=text_body,
-            from_email=settings.DEFAULT_FROM_EMAIL,
+            from_email=site.get_from_email(),
             to=[user.email],
         )
         message.attach_alternative(html_body, 'text/html')
@@ -59,7 +58,7 @@ def send_user_creation_otp_email(email, otp, expires_minutes=10):
         message = EmailMultiAlternatives(
             subject=subject,
             body=text_body,
-            from_email=settings.DEFAULT_FROM_EMAIL,
+            from_email=site.get_from_email(),
             to=[email],
         )
         message.attach_alternative(html_body, 'text/html')

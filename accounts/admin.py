@@ -35,6 +35,23 @@ class RoleAdmin(admin.ModelAdmin):
     change_form_template = 'admin/accounts/role/change_form.html'
     change_list_template = 'admin/accounts/role/change_list.html'
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.name in Role.PERMANENT_NAMES and 'name' not in fields:
+            fields.append('name')
+        return fields
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and obj.name in Role.PERMANENT_NAMES:
+            return False
+        return super().has_delete_permission(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        super().delete_queryset(
+            request,
+            queryset.exclude(name__in=Role.PERMANENT_NAMES),
+        )
+
     @admin.display(description='Access')
     def access_summary(self, obj):
         if not obj.can_access_site:
@@ -50,12 +67,13 @@ class RoleAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class CustomUserAdmin(UserAdmin):
-    list_display = ('username', 'email', 'first_name', 'last_name', 'role', 'department')
+    list_display = ('username', 'email', 'first_name', 'last_name', 'role', 'department', 'head')
     list_filter = ('role', 'department', 'is_active')
     search_fields = ('username', 'first_name', 'last_name', 'email')
+    raw_id_fields = ('head',)
     fieldsets = UserAdmin.fieldsets + (
-        ('Role & Department', {'fields': ('role', 'department', 'phone', 'avatar')}),
+        ('Role & Department', {'fields': ('role', 'department', 'head', 'phone', 'avatar')}),
     )
     add_fieldsets = UserAdmin.add_fieldsets + (
-        ('Role & Department', {'fields': ('role', 'department', 'phone')}),
+        ('Role & Department', {'fields': ('role', 'department', 'head', 'phone')}),
     )

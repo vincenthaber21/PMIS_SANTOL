@@ -164,7 +164,8 @@ class SiteSettingsAdmin(admin.ModelAdmin):
                 'Enabled: 10 units are saved as 10 records with consecutive numbers. '
                 'Disabled: 10 units are saved as one record that shares a single property number. '
                 'When legacy mode is <strong>disabled</strong>, new property numbers use '
-                'year–category–item count–department (e.g. <code>2027-05-01-001-HRMO</code>). '
+                'year–category–series–department (e.g. <code>2026-05-11-002-XX</code>). '
+                'The series follows the category, not the article or item name. '
                 'When <strong>enabled</strong>, they start with the LGU code below '
                 '(e.g. <code>LGU-SANTOL-201-2027-PR-0001</code> or <code>0621-201-2027-PR-0001</code>). '
                 'The PAR Header municipality is not used in the property number. '
@@ -222,6 +223,7 @@ class SiteSettingsAdmin(admin.ModelAdmin):
         ('PPE Ledger Card (Appendix 70)', {
             'fields': (
                 'ppe_depreciable_percent',
+                'ppe_depreciation_rate',
                 'ppe_prepared_by_name',
                 'ppe_prepared_by_position',
                 'ppe_noted_by_name',
@@ -229,9 +231,14 @@ class SiteSettingsAdmin(admin.ModelAdmin):
             ),
             'description': (
                 'Property, Plant and Equipment Ledger Card. '
-                'Depreciable value is the percent of acquisition cost that is depreciated '
-                '(95 leaves a 5% residual). Annual depreciation is that amount divided by '
-                'useful life. A purchase on days 1–15 starts depreciation in the purchase month; '
+                '“Prepared by” and “Noted by” come from active users with the '
+                'Accounting Clerk I and Municipal Accountant roles (Users page). '
+                'The name fields below are fallbacks only when those roles have no user. '
+                'Depreciable value is the percent of total cost that is depreciated '
+                '(95 leaves a 5% residual). Admins set Residual value on the PPE ledger page; '
+                'that page stores the matching depreciable percent here. '
+                'Rate of Depreciation on each card is 100 ÷ that item’s useful life. '
+                'A purchase on days 1–15 starts depreciation in the purchase month; '
                 'day 16 or later starts on the first day of the next month. '
                 'The first and last years are prorated by month. '
                 'Completed maintenance records print in the Repair History columns.'

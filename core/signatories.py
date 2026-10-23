@@ -141,9 +141,204 @@ def end_user_position(user):
     """Position/office line for end-user / received-by signature blocks."""
     if not user:
         return ''
+    if is_supply_officer(user):
+        return supply_officer_position(user, include_department=True)
+    if getattr(user, 'is_department_head', False) and getattr(user, 'department', None):
+        return f'Head, {user.department.name}'
+    role_name = user.role.name if user.role_id else ''
+    if getattr(user, 'is_jo_or_cos', False):
+        if role_name and getattr(user, 'department', None):
+            return f'{role_name}, {user.department.name}'
+        return role_name or (user.department.name if getattr(user, 'department', None) else '')
     if getattr(user, 'department', None):
         return user.department.name
-    return user.role.name if user.role_id else ''
+    return role_name
+
+
+def _users_with_role_name(role_name):
+    """Active users whose role name matches (e.g. Accounting Clerk I)."""
+    return (
+        User.objects.filter(
+            is_active=True,
+            role__status=Role.STATUS_ACTIVE,
+            role__name=role_name,
+        )
+        .select_related('role', 'department')
+        .order_by('first_name', 'last_name', 'username')
+    )
+
+
+def accounting_clerk_users():
+    """Active Accounting Clerk I users for PPE ledger “Prepared by”."""
+    return _users_with_role_name(Role.NAME_ACCOUNTING_CLERK_I)
+
+
+def municipal_accountant_users():
+    """Active Municipal Accountant users for PPE ledger “Noted by”."""
+    return _users_with_role_name(Role.NAME_MUNICIPAL_ACCOUNTANT)
+
+
+def default_accounting_clerk_user():
+    return accounting_clerk_users().first()
+
+
+def default_municipal_accountant_user():
+    return municipal_accountant_users().first()
+
+
+def _user_display_name(user):
+    if not user:
+        return ''
+    return (user.get_full_name() or user.username or '').strip()
+
+
+def _user_role_label(user, fallback):
+    if user and user.role_id and user.role.name:
+        return user.role.name
+    return fallback
+
+
+def _pick_role_user(queryset, user_id=None):
+    if user_id is not None:
+        try:
+            return queryset.get(pk=int(user_id))
+        except (TypeError, ValueError, User.DoesNotExist):
+            pass
+    return queryset.first()
+
+
+def resolve_ppe_ledger_signatories(
+    *,
+    site=None,
+    prepared_by_id=None,
+    noted_by_id=None,
+    prepared_by_name=None,
+    prepared_by_position=None,
+    noted_by_name=None,
+    noted_by_position=None,
+):
+    """
+    Prepared by / Noted by for Appendix 70.
+
+    Priority per side:
+    1. Explicit manual name (and optional position)
+    2. Selected user id from the matching role list
+    3. First active role user
+    4. Site-settings fallback
+    """
+    clerks = accounting_clerk_users()
+    accountants = municipal_accountant_users()
+
+    manual_prepared = (prepared_by_name or '').strip()
+    manual_noted = (noted_by_name or '').strip()
+
+    clerk = None if manual_prepared else _pick_role_user(clerks, prepared_by_id)
+    accountant = None if manual_noted else _pick_role_user(accountants, noted_by_id)
+
+    if manual_prepared:
+        prepared_name = manual_prepared
+        prepared_position = (
+            (prepared_by_position or '').strip() or Role.NAME_ACCOUNTING_CLERK_I
+        )
+    elif clerk:
+        prepared_name = _user_display_name(clerk)
+        prepared_position = _user_role_label(clerk, Role.NAME_ACCOUNTING_CLERK_I)
+    elif site is not None:
+        prepared_name = (getattr(site, 'ppe_prepared_by_name', '') or '').strip()
+        prepared_position = (
+            (getattr(site, 'ppe_prepared_by_position', '') or '').strip()
+            or Role.NAME_ACCOUNTING_CLERK_I
+        )
+    else:
+        prepared_name = ''
+        prepared_position = Role.NAME_ACCOUNTING_CLERK_I
+
+    if manual_noted:
+        noted_name = manual_noted
+        noted_position = (
+            (noted_by_position or '').strip() or Role.NAME_MUNICIPAL_ACCOUNTANT
+        )
+    elif accountant:
+        noted_name = _user_display_name(accountant)
+        noted_position = _user_role_label(accountant, Role.NAME_MUNICIPAL_ACCOUNTANT)
+    elif site is not None:
+        noted_name = (getattr(site, 'ppe_noted_by_name', '') or '').strip()
+        noted_position = (
+            (getattr(site, 'ppe_noted_by_position', '') or '').strip()
+            or Role.NAME_MUNICIPAL_ACCOUNTANT
+        )
+    else:
+        noted_name = ''
+        noted_position = Role.NAME_MUNICIPAL_ACCOUNTANT
+
+    return {
+        'prepared_by_name': prepared_name,
+        'prepared_by_position': prepared_position,
+        'noted_by_name': noted_name,
+        'noted_by_position': noted_position,
+        'prepared_by_user': clerk,
+        'noted_by_user': accountant,
+    }
+
+
+def parse_ppe_ledger_signatories(request, *, site=None):
+    """Read PPE ledger signatory choices from download query params."""
+    prepared_mode = (request.GET.get('prepared_mode') or 'auto').strip().lower()
+    noted_mode = (request.GET.get('noted_mode') or 'auto').strip().lower()
+
+    prepared_by_id = None
+    prepared_by_name = None
+    prepared_by_position = None
+    if prepared_mode == 'manual':
+        prepared_by_name = (request.GET.get('prepared_by_name') or '').strip()
+        prepared_by_position = (request.GET.get('prepared_by_position') or '').strip()
+    elif prepared_mode == 'user':
+        prepared_by_id = request.GET.get('prepared_by')
+
+    noted_by_id = None
+    noted_by_name = None
+    noted_by_position = None
+    if noted_mode == 'manual':
+        noted_by_name = (request.GET.get('noted_by_name') or '').strip()
+        noted_by_position = (request.GET.get('noted_by_position') or '').strip()
+    elif noted_mode == 'user':
+        noted_by_id = request.GET.get('noted_by')
+
+    return resolve_ppe_ledger_signatories(
+        site=site,
+        prepared_by_id=prepared_by_id,
+        noted_by_id=noted_by_id,
+        prepared_by_name=prepared_by_name,
+        prepared_by_position=prepared_by_position,
+        noted_by_name=noted_by_name,
+        noted_by_position=noted_by_position,
+    )
+
+
+def resolve_jo_cos_head(user):
+    """
+    Department Head signatory for a JO/COS assignee.
+
+    Returns the linked head (or the Head role user in their office).
+    Returns None when the user is not JO/COS or no head is available.
+    """
+    if not user or not getattr(user, 'is_jo_or_cos', False):
+        return None
+
+    head = None
+    if getattr(user, 'head_id', None):
+        head = user.head
+    if head is None or not head.is_active:
+        head = User.department_head_for(getattr(user, 'department_id', None))
+    if head and head.is_active and head.pk != user.pk:
+        return head
+    return None
+
+
+# Backwards-compatible alias — prefer resolve_jo_cos_head for new call sites.
+def resolve_accountability_signatory(user):
+    """Return the JO/COS head when applicable; otherwise the user themselves."""
+    return resolve_jo_cos_head(user) or user
 
 
 def resolve_par_received_by_user(
@@ -161,6 +356,9 @@ def resolve_par_received_by_user(
             .select_related(
                 'equipment__assigned_user__role',
                 'equipment__assigned_user__department',
+                'equipment__assigned_user__head',
+                'equipment__assigned_user__head__role',
+                'equipment__assigned_user__head__department',
             )
             .first()
         )
@@ -172,7 +370,9 @@ def resolve_par_received_by_user(
         return equipment.assigned_user
     if personnel_id:
         try:
-            return User.objects.get(pk=int(personnel_id), is_active=True)
+            return User.objects.select_related(
+                'role', 'department', 'head', 'head__role', 'head__department',
+            ).get(pk=int(personnel_id), is_active=True)
         except (TypeError, ValueError, User.DoesNotExist):
             pass
     if equipment_list:

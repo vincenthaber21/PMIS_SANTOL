@@ -4,7 +4,6 @@ from django.urls import reverse
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
-from django.core.paginator import Paginator
 from django.core.cache import cache
 from django.http import JsonResponse, HttpResponse, Http404
 from django.views.decorators.cache import cache_control
@@ -18,6 +17,9 @@ from core.logo_image import remove_logo_background, logo_to_png_bytes, login_log
 
 def _serialize_user(user):
     """Serialize user for AJAX create/edit responses."""
+    head_name = '—'
+    if user.head_id:
+        head_name = user.head.get_full_name() or user.head.username
     return {
         'pk': user.pk,
         'username': user.username,
@@ -27,13 +29,76 @@ def _serialize_user(user):
         'phone': user.phone,
         'role': user.role_id or '',
         'role_name': str(user.role) if user.role else '—',
+        'is_jo_or_cos': user.is_jo_or_cos,
         'department': user.department_id or '',
         'department_name': str(user.department) if user.department else '—',
+        'head': user.head_id or '',
+        'head_name': head_name,
         'full_name': user.get_full_name() or '—',
         'is_active': user.is_active,
         'edit_url': reverse('users:user_edit', args=[user.pk]),
         'delete_url': reverse('users:user_delete', args=[user.pk]),
     }
+
+
+def _group_users_by_department(users):
+    """Group users by department; nest JO/COS under their head within each office."""
+    from collections import OrderedDict
+
+    departments = OrderedDict()
+    for user in users:
+        key = user.department_id or 0
+        label = str(user.department) if user.department_id else 'Unassigned'
+        if key not in departments:
+            departments[key] = {
+                'id': key or None,
+                'name': label,
+                'heads': OrderedDict(),
+                'unlinked_jo_cos': [],
+            }
+        bucket = departments[key]
+        if user.is_jo_or_cos:
+            if user.head_id:
+                head = user.head
+                if user.head_id not in bucket['heads']:
+                    bucket['heads'][user.head_id] = {'user': head, 'staff': []}
+                bucket['heads'][user.head_id]['staff'].append(user)
+            else:
+                bucket['unlinked_jo_cos'].append(user)
+        else:
+            if user.pk not in bucket['heads']:
+                bucket['heads'][user.pk] = {'user': user, 'staff': []}
+            else:
+                # Already created as a head placeholder from a JO/COS link — keep staff, set user.
+                bucket['heads'][user.pk]['user'] = user
+
+    grouped = []
+    for dept in departments.values():
+        head_rows = []
+        for entry in dept['heads'].values():
+            head_rows.append({
+                'user': entry['user'],
+                'staff': entry['staff'],
+                'is_head_row': True,
+            })
+        # Heads with no JO/COS still appear; sort by name.
+        head_rows.sort(
+            key=lambda row: (
+                (row['user'].get_full_name() or row['user'].username or '').lower()
+            )
+        )
+        grouped.append({
+            'id': dept['id'],
+            'name': dept['name'],
+            'head_rows': head_rows,
+            'unlinked_jo_cos': dept['unlinked_jo_cos'],
+            'member_count': (
+                sum(1 + len(r['staff']) for r in head_rows)
+                + len(dept['unlinked_jo_cos'])
+            ),
+        })
+    grouped.sort(key=lambda d: (d['name'] == 'Unassigned', d['name'].lower()))
+    return grouped
 
 
 @cache_control(public=True, max_age=86400)
@@ -132,12 +197,16 @@ def profile_view(request):
 
 @login_required
 def user_list(request):
-    """List all users (Admin only)."""
+    """List all users grouped by department (Admin only)."""
     if not request.user.is_admin:
         messages.error(request, 'Access denied.')
         return redirect('core:dashboard')
 
-    users = User.objects.select_related('department', 'role').order_by('username')
+    users = (
+        User.objects
+        .select_related('department', 'role', 'head', 'head__role', 'head__department')
+        .order_by('department__name', 'username')
+    )
     search = request.GET.get('search', '')
     if search:
         users = users.filter(username__icontains=search) | \
@@ -148,13 +217,22 @@ def user_list(request):
     if role_filter:
         users = users.filter(role_id=role_filter)
 
-    paginator = Paginator(users, 15)
-    page = paginator.get_page(request.GET.get('page'))
+    user_list_qs = list(users.distinct())
+    department_groups = _group_users_by_department(user_list_qs)
+    create_form = UserCreateForm()
+    edit_form = UserEditForm()
+    jo_cos_role_ids = list(
+        Role.objects.filter(name__in=User.JO_COS_ROLE_NAMES).values_list('pk', flat=True)
+    )
     return render(request, 'accounts/user_list.html', {
-        'page_obj': page, 'search': search, 'role_filter': role_filter,
+        'department_groups': department_groups,
+        'user_count': len(user_list_qs),
+        'search': search,
+        'role_filter': role_filter,
         'roles': list(Role.objects.filter(status=Role.STATUS_ACTIVE).values_list('pk', 'name')),
-        'create_form': UserCreateForm(),
-        'edit_form': UserEditForm(),
+        'jo_cos_role_ids': jo_cos_role_ids,
+        'create_form': create_form,
+        'edit_form': edit_form,
     })
 
 

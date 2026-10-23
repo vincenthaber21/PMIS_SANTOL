@@ -98,16 +98,34 @@ def _write_sig_row(
     pad_left=False,
     left_cols=3,
     right_cols=3,
+    middle=None,
+    middle_font=None,
+    middle_align='left',
 ):
-    """Two-column signature row split across six columns."""
+    """Two- or three-column signature row across six columns."""
     if right_font is None:
         right_font = left_font
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=left_cols)
-    ws.merge_cells(
-        start_row=row, start_column=left_cols + 1, end_row=row, end_column=_COLS,
-    )
-    lc = ws.cell(row, 1, left)
-    rc = ws.cell(row, left_cols + 1, right)
+    if middle is not None:
+        # 2+2+2 column split for Received by / Noted by / Issued by
+        left_end, mid_end = 2, 4
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=left_end)
+        ws.merge_cells(start_row=row, start_column=left_end + 1, end_row=row, end_column=mid_end)
+        ws.merge_cells(start_row=row, start_column=mid_end + 1, end_row=row, end_column=_COLS)
+        lc = ws.cell(row, 1, left)
+        mc = ws.cell(row, left_end + 1, middle)
+        rc = ws.cell(row, mid_end + 1, right)
+        mc.font = middle_font or left_font
+        mc.alignment = Alignment(
+            horizontal=middle_align, vertical='center', wrap_text=True,
+            indent=1 if pad_left else 0,
+        )
+    else:
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=left_cols)
+        ws.merge_cells(
+            start_row=row, start_column=left_cols + 1, end_row=row, end_column=_COLS,
+        )
+        lc = ws.cell(row, 1, left)
+        rc = ws.cell(row, left_cols + 1, right)
     lc.font = left_font
     rc.font = right_font
     lc.alignment = Alignment(
@@ -242,62 +260,114 @@ def _write_par_form_sheet(
     sig_pos = Font(bold=True, size=9, underline='single')
     sig_date_font = Font(bold=True, size=8, underline='single')
 
+    has_head = bool((signatories.get('head_name') or '').strip())
+    head_kwargs = {}
+    if has_head:
+        head_kwargs = {
+            'middle': 'Noted by:',
+            'middle_font': sig_header,
+            'middle_align': 'left',
+        }
+
     _write_sig_row(
         ws, row, 'Received by:', 'Issued by:',
         left_font=sig_header, left_align='left', right_align='left',
         height=_ROW_SIG_HEADER, pad_left=True,
+        **head_kwargs,
     )
     row += 1
 
+    if has_head:
+        head_kwargs = {
+            'middle': (signatories['head_name'] or '').upper(),
+            'middle_font': sig_name,
+            'middle_align': 'center',
+        }
     _write_sig_row(
         ws, row,
         (signatories['by_name'] or '').upper(),
         (signatories['from_name'] or '').upper(),
         left_font=sig_name, left_align='center', right_align='center',
         height=_ROW_SIG_VALUE,
+        **head_kwargs,
     )
     row += 1
 
+    if has_head:
+        head_kwargs = {
+            'middle': 'Signature over Printed Name of Head',
+            'middle_font': sig_note,
+            'middle_align': 'center',
+        }
     _write_sig_row(
         ws, row,
         'Signature over Printed Name of End User',
         'Signature over Printed Name of Supply and/or Property Custodian',
         left_font=sig_note, left_align='center', right_align='center',
         height=_ROW_SIG_NOTE,
+        **head_kwargs,
     )
     row += 1
 
+    if has_head:
+        head_kwargs = {
+            'middle': (signatories['head_position'] or '').upper(),
+            'middle_font': sig_pos,
+            'middle_align': 'center',
+        }
     _write_sig_row(
         ws, row,
         (signatories['by_position'] or '').upper(),
         (signatories['from_position'] or '').upper(),
         left_font=sig_pos, left_align='center', right_align='center',
         height=_ROW_SIG_VALUE,
+        **head_kwargs,
     )
     row += 1
 
+    if has_head:
+        head_kwargs = {
+            'middle': 'Position/Office',
+            'middle_font': sig_note,
+            'middle_align': 'center',
+        }
     _write_sig_row(
         ws, row,
         'Position/Office',
         'Position/Office',
         left_font=sig_note, left_align='center', right_align='center',
         height=_ROW_SIG_NOTE,
+        **head_kwargs,
     )
     row += 1
 
+    if has_head:
+        head_kwargs = {
+            'middle': _par_sig_date_display(sig_date_by),
+            'middle_font': sig_date_font,
+            'middle_align': 'center',
+        }
     _write_sig_row(
         ws, row,
         _par_sig_date_display(sig_date_by),
         _par_sig_date_display(sig_date_from),
         left_font=sig_date_font, left_align='center', right_align='center',
         height=_ROW_SIG_DATE_VAL,
+        **head_kwargs,
     )
     row += 1
 
+    if has_head:
+        head_kwargs = {
+            'middle': 'Date',
+            'middle_font': sig_note,
+            'middle_align': 'center',
+        }
     _write_sig_row(
         ws, row, 'Date', 'Date',
         left_font=sig_note, left_align='center', right_align='center',
         height=_ROW_SIG_NOTE,
+        **head_kwargs,
     )
     row += 1
 

@@ -236,7 +236,8 @@
                   {% if site_settings.property_number_use_legacy_lgu_code %}
                   Prefix follows Site settings: {{ site_settings.property_number_lgu_code }}.
                   {% else %}
-                  Layout: year–category–item count–department (e.g. 2027-05-01-001-HRMO).
+                  Layout: year–category–series–department (e.g. 2026-05-11-002-XX).
+                  <span id="propertyNumberSeriesHint">The series follows the selected category for that year. Changing the Article/Item Name keeps the same series.</span>
                   {% endif %}
                 </div>
                 {% else %}
@@ -274,7 +275,7 @@
               {% endif %}
               {% endif %}
             </div>
-            <div class="form-text" id="nameCategoryHint">Select a category, or use + to add an article/item name.</div>
+            <div class="form-text" id="nameCategoryHint">Select a category, or use + to add an article/item name. The property-number series stays with that category.</div>
             {% if form.name.errors %}<div class="text-danger small">{{ form.name.errors|join:", " }}</div>{% endif %}
           </div>
           <div class="col-md-3">
@@ -384,7 +385,6 @@
             {{ form.estimated_useful_life }}
             {% if form.estimated_useful_life.errors %}<div class="text-danger small">{{ form.estimated_useful_life.errors|join:", " }}</div>{% endif %}
           </div>
-
           <div class="col-12">
             <label class="form-label">Description</label>
             {{ form.description }}
@@ -404,7 +404,37 @@
           {{ form.property_status }}
           <div class="col-md-6 d-flex align-items-end">
             <div class="alert alert-light border py-2 mb-0 small w-100">
-              <i class="bi bi-info-circle me-1"></i>Property Status is set to <strong>Working</strong> automatically.
+              <i class="bi bi-info-circle me-1"></i>Property Status defaults to <strong>Working</strong>. Assigned users are limited to the selected Office / Department.
+            </div>
+          </div>
+        </div>
+      </div>
+      {% else %}
+      <div class="form-section" id="equipmentUpdateSection">
+        <h2 class="form-section-title"><i class="bi bi-pencil-square"></i>Update</h2>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label" for="propertyStatusSelect">Property status</label>
+            {{ form.property_status }}
+            {% if form.property_status.errors %}
+            <div class="text-danger small mt-1">{{ form.property_status.errors|join:", " }}</div>
+            {% endif %}
+            <div id="disposalReasonGroup" class="mt-3{% if not show_disposal_reason %} d-none{% endif %}">
+              <label class="form-label mb-1" for="disposalReasonSelect">Disposal reason</label>
+              {{ form.disposal_reason }}
+              {% if form.disposal_reason.errors %}
+              <div class="text-danger small mt-1">{{ form.disposal_reason.errors|join:", " }}</div>
+              {% endif %}
+            </div>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="id_assigned_user">Assigned user</label>
+            {{ form.assigned_user }}
+            {% if form.assigned_user.errors %}
+            <div class="text-danger small mt-1">{{ form.assigned_user.errors|join:", " }}</div>
+            {% endif %}
+            <div class="form-text mt-2">
+              Limited to users in the selected Office / Department. Saved with Save Equipment.
             </div>
           </div>
         </div>
@@ -415,7 +445,7 @@
         <button type="submit" class="btn btn-primary">
           <i class="bi bi-save me-1"></i>Save Equipment
         </button>
-        <a href="{% url 'equipment:list' %}" class="btn btn-outline-secondary">Cancel</a>
+        <a href="{% if equipment %}{% url 'equipment:detail' equipment.pk %}{% else %}{% url 'equipment:list' %}{% endif %}" class="btn btn-outline-secondary">Cancel</a>
       </div>
 </form>
 
@@ -963,7 +993,7 @@
     if (!propertyNumberSummary) return;
     if (!first) {
       propertyNumberSummary.innerHTML = isCreate
-        ? 'Auto-generated · fill Fund Source, Category, and Date Acquired'
+        ? 'Auto-generated from the category series · example 2026-05-11-002-XX'
         : 'Property number unavailable';
       return;
     }
@@ -1121,7 +1151,7 @@
     input.className = 'form-control';
     input.readOnly = true;
     input.value = value || '';
-    input.placeholder = '2027-05-01-001-HRMO';
+    input.placeholder = '2026-05-11-002-XX';
     input.id = inputId;
     if (index === 0) {
       input.name = 'property_number';
@@ -1145,6 +1175,21 @@
     propertyNumberTimer = setTimeout(refreshPropertyNumber, 200);
   }
 
+  function updateSeriesHint(data) {
+    const hint = document.getElementById('propertyNumberSeriesHint');
+    if (!hint) return;
+    const categoryCode = data && data.category_code && data.category_code !== '00'
+      ? data.category_code
+      : '';
+    if (!categoryCode || !data.series) {
+      hint.textContent = ' The series follows the selected category for that year. Changing the Article/Item Name keeps the same series.';
+      return;
+    }
+    hint.textContent = ' Series ' + data.series + ' is the next number for category '
+      + categoryCode + ' in ' + data.year_acquired
+      + '. Changing the Article/Item Name keeps this series.';
+  }
+
   async function refreshPropertyNumber() {
     syncPurchaseCost();
     const costEl = document.getElementById('id_acquisition_cost');
@@ -1154,6 +1199,13 @@
     const departmentEl = document.getElementById('id_department');
     const primaryInput = primaryPropertyNumberInput();
     if (!costEl || !primaryInput) return false;
+
+    if (isCreate && categoryEl && !categoryEl.value) {
+      renderPropertyNumberFields(['']);
+      updateSeriesHint(null);
+      setPropertyNumberError('');
+      return false;
+    }
 
     const requestId = ++propertyNumberRequest;
     const count = getQuantityCount();
@@ -1187,6 +1239,7 @@
           ? data.property_numbers
           : [data.property_number];
         renderPropertyNumberFields(numbers);
+        updateSeriesHint(data);
         return true;
       }
       setPropertyNumberError(data.error || 'Could not generate property number.');
@@ -1271,6 +1324,71 @@
         (updatedPrimary || propertyNumberInput)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     });
+  }
+})();
+</script>
+<script>
+(function () {
+  const departmentSelect = document.getElementById('id_department');
+  const assignedUserSelect = document.getElementById('id_assigned_user');
+  if (!departmentSelect || !assignedUserSelect) return;
+
+  let assignedLoadRequest = 0;
+
+  function fillAssignedUserOptions(users, selectedId) {
+    const previous = selectedId || '';
+    assignedUserSelect.innerHTML = '';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Unassigned';
+    assignedUserSelect.appendChild(placeholder);
+
+    (users || []).forEach(function (user) {
+      const option = document.createElement('option');
+      option.value = String(user.id);
+      option.textContent = user.name;
+      if (previous && previous === String(user.id)) {
+        option.selected = true;
+      }
+      assignedUserSelect.appendChild(option);
+    });
+  }
+
+  async function loadUsersForDepartment(preserveUserId) {
+    const departmentId = departmentSelect.value;
+    if (!departmentId) {
+      fillAssignedUserOptions([], '');
+      return;
+    }
+
+    const requestId = ++assignedLoadRequest;
+    try {
+      const params = new URLSearchParams({ department: departmentId });
+      const response = await fetch(
+        '{% url "equipment:department_user_list" %}?' + params.toString(),
+        { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } },
+      );
+      const data = await response.json();
+      if (requestId !== assignedLoadRequest) return;
+      if (!response.ok || !data.success) {
+        fillAssignedUserOptions([], '');
+        return;
+      }
+      fillAssignedUserOptions(data.users || [], preserveUserId || '');
+    } catch (err) {
+      if (requestId !== assignedLoadRequest) return;
+      fillAssignedUserOptions([], '');
+    }
+  }
+
+  departmentSelect.addEventListener('change', function () {
+    loadUsersForDepartment('');
+  });
+
+  if (departmentSelect.value) {
+    loadUsersForDepartment(assignedUserSelect.value || '');
+  } else if ({{ is_create|yesno:"true,false" }}) {
+    fillAssignedUserOptions([], '');
   }
 })();
 </script>
@@ -1849,6 +1967,22 @@
   equipmentForm.addEventListener('submit', function (event) {
     window.__clearEquipmentCreateDraftOnSubmit(event);
   });
+})();
+</script>
+{% endif %}
+{% if not is_create %}
+<script>
+(function () {
+  const disposeStatusId = '{{ dispose_status_id|default:"" }}';
+  const statusSelect = document.getElementById('propertyStatusSelect');
+  const disposalGroup = document.getElementById('disposalReasonGroup');
+  if (!statusSelect || !disposalGroup || !disposeStatusId) return;
+
+  function toggleDisposalReason() {
+    disposalGroup.classList.toggle('d-none', statusSelect.value !== disposeStatusId);
+  }
+  statusSelect.addEventListener('change', toggleDisposalReason);
+  toggleDisposalReason();
 })();
 </script>
 {% endif %}

@@ -23,6 +23,7 @@ from .forms import (
     EquipmentForm, EquipmentFilterForm, CategoryForm, EquipmentItemForm, DepartmentForm,
     AssignUserForm, UpdatePropertyStatusForm, EquipmentRepairForm, PropertyStatusForm, FundSourceForm, ModeOfProcurementForm,
     PaymentMethodForm, DisposalReasonForm, SupplierForm, build_category_equipment_form,
+    active_users_for_department,
 )
 from .coa import preview_coa_classification, apply_coa_standards_to_all
 from .inventory_tag import build_qr_data_uri, get_inventory_tag_context
@@ -56,6 +57,8 @@ def _filter_equipment_for_user(qs, user):
     """Global search and cross-app queries respect full inventory access."""
     if user.can_view_all_equipment():
         return qs
+    if user.sees_department_scope():
+        return qs.filter(department_id=user.department_id)
     return qs.filter(assigned_user=user)
 
 
@@ -63,18 +66,24 @@ def _filter_equipment_list_for_user(qs, user):
     """Equipment inventory page: admin, custodian, supply officer, and technician see all rows."""
     if user.sees_full_equipment_list():
         return qs
+    if user.sees_department_scope():
+        return qs.filter(department_id=user.department_id)
     return qs.filter(assigned_user=user)
 
 
 def _filter_equipment_for_dashboard(qs, user):
-    """Dashboard: full inventory for admin/custodian/supply officer; own items for others."""
+    """Dashboard: full inventory for admin/custodian/supply officer; department for Head; own items otherwise."""
     if user.sees_full_dashboard():
         return qs
+    if user.sees_department_scope():
+        return qs.filter(department_id=user.department_id)
     return qs.filter(assigned_user=user)
 
 
 def _user_can_access_equipment(user, equipment):
     if user.can_view_all_equipment():
+        return True
+    if user.sees_department_scope() and equipment.department_id == user.department_id:
         return True
     return equipment.assigned_user_id == user.pk
 
@@ -87,6 +96,7 @@ def _apply_equipment_filter_form(qs, form):
     search = form.cleaned_data.get('search')
     category = form.cleaned_data.get('category')
     classification = form.cleaned_data.get('classification')
+    department = form.cleaned_data.get('department')
     property_status = form.cleaned_data.get('property_status')
     assigned_user = form.cleaned_data.get('assigned_user')
     condition = form.cleaned_data.get('condition')
@@ -102,6 +112,8 @@ def _apply_equipment_filter_form(qs, form):
         qs = qs.filter(category=category)
     if classification:
         qs = qs.filter(classification=classification)
+    if department:
+        qs = qs.filter(department=department)
     if property_status:
         qs = qs.filter(property_status=property_status)
     if assigned_user == EquipmentFilterForm.UNASSIGNED:
@@ -198,11 +210,66 @@ def equipment_list(request):
     clear_batch_params.pop('batch', None)
     clear_batch_params.pop('page', None)
 
+    department_head_view = request.user.sees_department_scope()
+    show_assigned_filter = (
+        request.user.sees_full_equipment_list() or department_head_view
+    )
+    show_department_filter = request.user.sees_full_equipment_list()
+    employee_own_view = (
+        not request.user.sees_full_equipment_list() and not department_head_view
+    )
+
+    # Head monitor: equipment counts per department staff member
+    dept_staff_equipment = []
+    if department_head_view:
+        dept_qs = _filter_equipment_list_for_user(
+            Equipment.objects.all(), request.user,
+        )
+        staff_rows = list(
+            dept_qs.values(
+                'assigned_user_id',
+                'assigned_user__first_name',
+                'assigned_user__last_name',
+                'assigned_user__username',
+                'assigned_user__role__name',
+            )
+            .annotate(item_count=Count('pk'))
+            .order_by('-item_count', 'assigned_user__first_name', 'assigned_user__username')
+        )
+        for row in staff_rows:
+            uid = row['assigned_user_id']
+            if uid:
+                full_name = (
+                    f"{row['assigned_user__first_name'] or ''} "
+                    f"{row['assigned_user__last_name'] or ''}"
+                ).strip()
+                label = full_name or row['assigned_user__username'] or '—'
+            else:
+                label = 'Unassigned'
+            dept_staff_equipment.append({
+                'user_id': uid,
+                'label': label,
+                'role': row['assigned_user__role__name'] or '',
+                'count': row['item_count'],
+                'is_selected': (
+                    (selected_assigned_user and uid == selected_assigned_user.pk)
+                    or (
+                        selected_assigned_user is None
+                        and request.GET.get('assigned_user') == EquipmentFilterForm.UNASSIGNED
+                        and uid is None
+                    )
+                ),
+            })
+
     return render(request, 'equipment/list.html', {
         'page_obj': page,
         'filter_form': form,
         'total_count': qs.count(),
-        'employee_own_view': not request.user.sees_full_equipment_list(),
+        'employee_own_view': employee_own_view,
+        'department_head_view': department_head_view,
+        'show_assigned_filter': show_assigned_filter,
+        'show_department_filter': show_department_filter,
+        'dept_staff_equipment': dept_staff_equipment,
         'assigned_par_count': assigned_par_count,
         'can_print_assigned_par': request.user.sees_full_equipment_list(),
         'selected_assigned_user': selected_assigned_user,
@@ -251,6 +318,8 @@ def _qr_export_filter_summary(form):
         parts.append(f"Category: {form.cleaned_data['category'].name}")
     if form.cleaned_data.get('classification'):
         parts.append(f"Type: {form.cleaned_data['classification']}")
+    if form.cleaned_data.get('department'):
+        parts.append(f"Department: {form.cleaned_data['department'].name}")
     if form.cleaned_data.get('search'):
         parts.append(f"Search: {form.cleaned_data['search']}")
     assigned_user = form.cleaned_data.get('assigned_user')
@@ -493,7 +562,11 @@ def equipment_detail(request, pk):
         status=PropertyStatus.STATUS_ACTIVE,
     ).first()
     if request.user.is_admin or request.user.is_custodian:
-        assign_form = AssignUserForm(initial={'assigned_user': equipment.assigned_user})
+        assign_form = AssignUserForm(
+            initial={'assigned_user': equipment.assigned_user},
+            department=equipment.department_id,
+            include_user=equipment.assigned_user_id,
+        )
         property_status_form = UpdatePropertyStatusForm(initial={
             'property_status': equipment.property_status,
             'disposal_reason': equipment.disposal_reason,
@@ -501,7 +574,7 @@ def equipment_detail(request, pk):
     _sync_equipment_qr(equipment)
     qr_payload = equipment.get_qr_payload() if equipment.property_number else ''
     registration_batch = _registration_batch_summary(equipment)
-    return render(request, 'equipment/detail.html', {
+    context = {
         'equipment': equipment,
         'assignment_history': assignment_history,
         'repairs': repairs,
@@ -514,7 +587,29 @@ def equipment_detail(request, pk):
         'show_disposal_reason': PropertyStatus.is_dispose(equipment.property_status) or bool(equipment.disposal_reason_id),
         'qr_code_data': build_qr_data_uri(qr_payload, box_size=8, border=3) if qr_payload else '',
         'registration_batch': registration_batch,
-    })
+    }
+    if request.user.can_access_ppe_ledger and equipment.classification == 'PPE':
+        from core.models import SiteSettings
+        from core.signatories import (
+            accounting_clerk_users,
+            municipal_accountant_users,
+            resolve_ppe_ledger_signatories,
+        )
+        site = SiteSettings.get_solo()
+        context.update({
+            'ppe_clerk_choices': list(accounting_clerk_users()),
+            'ppe_accountant_choices': list(municipal_accountant_users()),
+            'ppe_default_signatories': resolve_ppe_ledger_signatories(site=site),
+        })
+    return render(request, 'equipment/detail.html', context)
+
+
+def _equipment_update_redirect(request, pk):
+    """Return to edit when requested; otherwise equipment detail."""
+    next_page = (request.POST.get('next') or request.GET.get('next') or '').strip()
+    if next_page == 'edit':
+        return redirect('equipment:edit', pk=pk)
+    return redirect('equipment:detail', pk=pk)
 
 
 @login_required
@@ -522,15 +617,25 @@ def equipment_assign_user(request, pk):
     """Update the assigned user for equipment (admin/custodian only)."""
     if not (request.user.is_admin or request.user.is_custodian):
         messages.error(request, 'Access denied.')
-        return redirect('equipment:detail', pk=pk)
+        return _equipment_update_redirect(request, pk)
 
     equipment = get_object_or_404(Equipment, pk=pk)
     if request.method != 'POST':
-        return redirect('equipment:detail', pk=pk)
+        return _equipment_update_redirect(request, pk)
 
-    form = AssignUserForm(request.POST)
+    form = AssignUserForm(
+        request.POST,
+        department=equipment.department_id,
+        include_user=equipment.assigned_user_id,
+    )
     if form.is_valid():
         new_user = form.cleaned_data['assigned_user']
+        if new_user and equipment.department_id and new_user.department_id != equipment.department_id:
+            messages.error(
+                request,
+                'Assigned user must belong to the equipment office / department.',
+            )
+            return _equipment_update_redirect(request, pk)
         if equipment.assigned_user != new_user:
             equipment.assigned_user = new_user
             equipment._assignment_changed_by = request.user
@@ -541,7 +646,7 @@ def equipment_assign_user(request, pk):
             messages.info(request, 'No change to assigned user.')
     else:
         messages.error(request, 'Invalid assigned user selection.')
-    return redirect('equipment:detail', pk=pk)
+    return _equipment_update_redirect(request, pk)
 
 
 @login_required
@@ -604,11 +709,11 @@ def equipment_update_property_status(request, pk):
     """Update property status for equipment (admin/custodian only)."""
     if not (request.user.is_admin or request.user.is_custodian):
         messages.error(request, 'Access denied.')
-        return redirect('equipment:detail', pk=pk)
+        return _equipment_update_redirect(request, pk)
 
     equipment = get_object_or_404(Equipment, pk=pk)
     if request.method != 'POST':
-        return redirect('equipment:detail', pk=pk)
+        return _equipment_update_redirect(request, pk)
 
     form = UpdatePropertyStatusForm(request.POST)
     if form.is_valid():
@@ -630,7 +735,7 @@ def equipment_update_property_status(request, pk):
             messages.info(request, 'No change to property status.')
     else:
         messages.error(request, 'Invalid property status selection.')
-    return redirect('equipment:detail', pk=pk)
+    return _equipment_update_redirect(request, pk)
 
 
 @login_required
@@ -979,6 +1084,35 @@ def category_delete(request, pk):
     )
     messages.success(request, f'Category "{obj.name}" deleted.')
     return redirect('equipment:category_list')
+
+
+@login_required
+def department_user_list(request):
+    """Return active users registered to a department (AJAX assignment picker)."""
+    if not _can_manage_equipment(request.user):
+        return JsonResponse({'success': False, 'error': 'Access denied.'}, status=403)
+
+    department_id = request.GET.get('department') or request.GET.get('department_id')
+    if not department_id:
+        return JsonResponse({'success': True, 'users': []})
+
+    try:
+        department = Department.objects.get(pk=int(department_id))
+    except (Department.DoesNotExist, ValueError, TypeError):
+        return JsonResponse({'success': False, 'error': 'Invalid department.'}, status=400)
+
+    users = [
+        {
+            'id': user.pk,
+            'name': user.get_full_name() or user.username,
+        }
+        for user in active_users_for_department(department)
+    ]
+    return JsonResponse({
+        'success': True,
+        'users': users,
+        'department_id': department.pk,
+    })
 
 
 @login_required
@@ -1353,7 +1487,12 @@ def equipment_create(request):
 @login_required
 def equipment_edit(request, pk):
     """Edit equipment details."""
-    equipment = get_object_or_404(Equipment, pk=pk)
+    equipment = get_object_or_404(
+        Equipment.objects.select_related(
+            'assigned_user', 'property_status', 'disposal_reason',
+        ),
+        pk=pk,
+    )
     if not _can_manage_equipment(request.user):
         messages.error(request, 'Access denied.')
         return redirect('equipment:list')
@@ -1372,11 +1511,36 @@ def equipment_edit(request, pk):
             )
             messages.success(request, f'Equipment {equipment.name} updated.')
             return redirect('equipment:detail', pk=equipment.pk)
+
+    dispose_status = PropertyStatus.objects.filter(
+        name__iexact=PropertyStatus.DISPOSE_STATUS,
+        status=PropertyStatus.STATUS_ACTIVE,
+    ).first()
+    show_disposal_reason = False
+    if form.is_bound and form.is_valid():
+        show_disposal_reason = PropertyStatus.is_dispose(form.cleaned_data.get('property_status'))
+    elif form.is_bound:
+        raw_status_id = form.data.get('property_status')
+        if raw_status_id:
+            try:
+                show_disposal_reason = PropertyStatus.is_dispose(
+                    PropertyStatus.objects.filter(pk=raw_status_id).first()
+                )
+            except (TypeError, ValueError):
+                show_disposal_reason = False
+    else:
+        show_disposal_reason = (
+            PropertyStatus.is_dispose(equipment.property_status)
+            or bool(equipment.disposal_reason_id)
+        )
+
     return render(request, 'equipment/form.html', {
         'form': form,
         'title': 'Edit Equipment',
         'equipment': equipment,
         'is_create': False,
+        'dispose_status_id': dispose_status.pk if dispose_status else '',
+        'show_disposal_reason': show_disposal_reason,
     })
 
 

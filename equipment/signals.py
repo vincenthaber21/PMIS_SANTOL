@@ -109,6 +109,15 @@ def equipment_post_save(sender, instance, created, raw=False, **kwargs):
             reference_id=history.pk if history else None,
             created_by=changed_by,
         )
+    elif assignment_just_changed and new_user and old_user is not None:
+        # Keep active ICS / PAR signatories aligned with the latest assignee
+        from .ics import get_active_ics_for_equipment
+        from .par import get_active_par_for_equipment, sync_par_end_user
+
+        get_active_ics_for_equipment(instance)
+        active_par = get_active_par_for_equipment(instance)
+        if active_par:
+            sync_par_end_user(active_par)
 
     if not created:
         from .notifications import (

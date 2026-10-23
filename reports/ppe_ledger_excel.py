@@ -104,6 +104,16 @@ def _border_row(ws, row, start=2, end=13):
         ws.cell(row, col).border = _BORDER
 
 
+def _box(ws, start_row, start_col, end_row, end_col):
+    """Draw a thin border around a range, including every cell of a merge.
+
+    Gridlines are hidden for printing, so each boxed field needs its own border.
+    """
+    for row in range(start_row, end_row + 1):
+        for col in range(start_col, end_col + 1):
+            ws.cell(row, col).border = _BORDER
+
+
 def _write_table_header(ws, row):
     header_font = _font(11, bold=True)
     center = _align('center', wrap=True)
@@ -221,27 +231,47 @@ def write_ppe_ledger_sheet(ws, ledger):
     fund = ledger.get('fund_cluster') or ''
     officer = ledger.get('accountable_officer') or ''
     accountability = ledger.get('accountability_date') or ''
-    _merge(ws, 16, 2, 16, 9, f'Accountable Office : {office}', font=heading, align=left, height=18)
-    _merge(ws, 16, 11, 16, 13, f'Fund Cluster : {fund}', font=heading, align=left)
-    _merge(ws, 17, 2, 17, 10, f'Accountable Officer: {officer}', font=heading, align=left, height=18)
-    _merge(ws, 17, 12, 17, 13, f'Date of Accountability: {accountability}', font=heading, align=right)
+    header_left = Alignment(horizontal='left', vertical='center', wrap_text=True, indent=1)
+    _merge(ws, 16, 2, 16, 10, f'Accountable Office : {office}', font=heading, align=header_left, height=22)
+    _merge(ws, 16, 11, 16, 13, f'Fund Cluster : {fund}', font=heading, align=header_left)
+    _merge(ws, 17, 2, 17, 10, f'Accountable Officer: {officer}', font=heading, align=header_left, height=22)
+    _merge(ws, 17, 11, 17, 13, f'Date of Accountability: {accountability}', font=heading, align=header_left)
+    _box(ws, 16, 2, 16, 10)
+    _box(ws, 16, 11, 16, 13)
+    _box(ws, 17, 2, 17, 10)
+    _box(ws, 17, 11, 17, 13)
 
     _merge(
         ws, 18, 2, 19, 10,
         f"Property, Plant and Equipment: {ledger.get('ppe_type') or ''}",
-        font=body, align=left, height=18,
+        font=body, align=header_left, height=22,
     )
-    _merge(ws, 18, 11, 18, 13, f"Object Account Code: {ledger.get('object_code') or ''}", font=heading, align=left)
-    _merge(ws, 19, 11, 19, 13, f"Estimated Useful Life:  {ledger.get('useful_life_label') or ''}", font=heading, align=left)
+    _merge(ws, 18, 11, 18, 13, f"Object Account Code: {ledger.get('object_code') or ''}", font=heading, align=header_left)
+    useful_text = f"Estimated Useful Life:  {ledger.get('useful_life_label') or ''}"
+    if ledger.get('depreciation_start_label'):
+        useful_text = f"{useful_text}\nDepreciation Start: {ledger.get('depreciation_start_label')}"
+    _merge(ws, 19, 11, 19, 13, useful_text, font=heading, align=header_left)
+    ws.row_dimensions[19].height = 36
+    _box(ws, 18, 2, 19, 10)
+    _box(ws, 18, 11, 18, 13)
+    _box(ws, 19, 11, 19, 13)
 
-    description_height = 22 if len(ledger.get('description') or '') > 90 else 18
+    description_height = 36 if ledger.get('depreciation_end_label') else (
+        22 if len(ledger.get('description') or '') > 90 else 20
+    )
     _merge(
         ws, 20, 2, 21, 10,
         f"Description:  {ledger.get('description') or ''}",
-        font=body, align=left, height=description_height,
+        font=body, align=header_left, height=description_height,
     )
-    _merge(ws, 20, 11, 20, 13, f"Rate of Depreciation:   {ledger.get('rate_label') or ''}", font=heading, align=left)
-    _merge(ws, 21, 11, 21, 13, f"Remarks: {ledger.get('remarks') or ''}", font=heading, align=left)
+    rate_text = f"Rate of Depreciation:   {ledger.get('rate_label') or ''}"
+    if ledger.get('depreciation_end_label'):
+        rate_text = f"{rate_text}\nDepreciation End: {ledger.get('depreciation_end_label')}"
+    _merge(ws, 20, 11, 20, 13, rate_text, font=heading, align=header_left)
+    _merge(ws, 21, 11, 21, 13, f"Remarks: {ledger.get('remarks') or ''}", font=heading, align=header_left)
+    _box(ws, 20, 2, 21, 10)
+    _box(ws, 20, 11, 20, 13)
+    _box(ws, 21, 11, 21, 13)
 
     header_row = 22
     _write_table_header(ws, header_row)
@@ -285,12 +315,14 @@ def write_ppe_ledger_sheet(ws, ledger):
     return row
 
 
-def generate_ppe_ledger_excel(equipment, *, site=None):
+def generate_ppe_ledger_excel(equipment, *, site=None, signatory_overrides=None):
     """Build a workbook with one Appendix 70 sheet for a single PPE item."""
     if site is None:
         from core.models import SiteSettings
         site = SiteSettings.get_solo()
-    ledger = build_ppe_ledger(equipment, site=site)
+    ledger = build_ppe_ledger(
+        equipment, site=site, signatory_overrides=signatory_overrides,
+    )
     wb = Workbook()
     ws = wb.active
     ws.title = _excel_sheet_title(ledger.get('property_number'))
@@ -302,7 +334,7 @@ def generate_ppe_ledger_excel(equipment, *, site=None):
     return output, filename
 
 
-def generate_all_ppe_ledger_excel(equipment_list, *, site=None):
+def generate_all_ppe_ledger_excel(equipment_list, *, site=None, signatory_overrides=None):
     """Build a workbook with one Appendix 70 sheet per PPE item."""
     items = list(equipment_list)
     if not items:
@@ -315,7 +347,9 @@ def generate_all_ppe_ledger_excel(equipment_list, *, site=None):
     wb.remove(wb.active)
     used = set()
     for index, equipment in enumerate(items, start=1):
-        ledger = build_ppe_ledger(equipment, site=site)
+        ledger = build_ppe_ledger(
+            equipment, site=site, signatory_overrides=signatory_overrides,
+        )
         title = _excel_sheet_title(ledger.get('property_number'))
         if title in used:
             title = _excel_sheet_title(ledger.get('property_number'), index)

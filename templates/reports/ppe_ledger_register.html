@@ -30,6 +30,61 @@
     margin-bottom: 0.75rem;
     opacity: 0.5;
   }
+  .ppe-rate-form .form-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748B;
+    margin-bottom: 0.35rem;
+  }
+  .ppe-rate-form .input-group {
+    max-width: 9rem;
+  }
+  .ppe-rate-confirm {
+    text-align: center;
+    padding: 0.35rem 0.25rem 0.15rem;
+  }
+  .ppe-rate-confirm__badge {
+    width: 3.25rem;
+    height: 3.25rem;
+    margin: 0 auto 1rem;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #EEF4FF;
+    color: var(--primary, #0d6efd);
+    font-size: 1.45rem;
+  }
+  .ppe-rate-confirm__value {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 7.5rem;
+    margin-bottom: 0.85rem;
+    padding: 0.7rem 1.35rem;
+    border-radius: 12px;
+    background: #EEF4FF;
+    color: var(--primary, #0d6efd);
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+  .ppe-rate-confirm__lead {
+    font-size: 1.05rem;
+    font-weight: 600;
+    margin-bottom: 0.4rem;
+  }
+  #residualValueError[hidden] {
+    display: none !important;
+  }
+  .ppe-rate-confirm.is-reset .ppe-rate-confirm__badge,
+  .ppe-rate-confirm.is-reset .ppe-rate-confirm__value {
+    background: #F1F5F9;
+    color: #475569;
+  }
 </style>
 {% endblock %}
 
@@ -45,7 +100,9 @@
       </div>
       <p class="text-muted small mt-2 mb-0">
         Property, Plant and Equipment ledger cards (Appendix 70) for items at or above the ₱50,000 capitalization threshold.
-        Depreciable value is {{ depreciable_percent }}% of acquisition cost.
+        Residual value is {{ residual_percent_label }} of total cost.
+        {{ depreciable_percent_label }} is depreciated.
+        Each card’s rate of depreciation is 100 ÷ that item’s useful life.
         A purchase on days 1–15 starts depreciation in that month; day 16 or later starts on the first day of the next month.
         {% if show_all_scope %}
         Showing all PPE across the organization.
@@ -88,6 +145,79 @@
   </div>
 </div>
 
+{% if can_edit_depreciation_rate %}
+<div class="card mb-4">
+  <div class="card-header">
+    <i class="bi bi-percent me-2 text-primary"></i>Residual value
+    <span class="card-subtitle">Percent of total cost left after full depreciation</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{% url 'reports:ppe_ledger_update_rate' %}" class="ppe-rate-form" id="ppeRateForm">
+      {% csrf_token %}
+      <input type="hidden" name="fund" value="{{ selected_fund }}">
+      <input type="hidden" name="year" value="{{ selected_year }}">
+      <input type="hidden" name="property_status" value="{{ selected_property_status }}">
+      <input type="hidden" name="department" value="{{ selected_department }}">
+      <div class="row g-3 align-items-end">
+        <div class="col-12 col-md-4 col-lg-3">
+          <label class="form-label" for="residualValue">Residual value (%)</label>
+          <div class="input-group">
+            <input type="number" id="residualValue" name="residual_value" class="form-control"
+                   min="0" max="100" step="0.01" inputmode="decimal" required
+                   value="{{ residual_percent_input }}"
+                   aria-describedby="residualValueError">
+            <span class="input-group-text">%</span>
+          </div>
+          <div class="invalid-feedback d-block" id="residualValueError" hidden>
+            Enter a Residual value from 0 to 100.
+          </div>
+        </div>
+        <div class="col-12 col-md-auto d-flex flex-wrap gap-2">
+          <button type="submit" class="btn btn-primary">
+            <i class="bi bi-check2-all me-1"></i>Save residual value
+          </button>
+        </div>
+      </div>
+      <p class="text-muted small mb-0 mt-3">
+        Residual value is the part of total cost that is not depreciated. At
+        {{ residual_percent_label }}, each card depreciates {{ depreciable_percent_label }}.
+        Rate of Depreciation on the card stays 100 divided by that item’s useful life.
+        Saving here updates every PPE ledger card.
+      </p>
+    </form>
+  </div>
+</div>
+
+<div class="modal fade" id="ppeRateConfirmModal" tabindex="-1" aria-labelledby="ppeRateConfirmTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="ppeRateConfirmTitle">Save Residual value</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="ppe-rate-confirm" id="ppeRateConfirmBody">
+          <div class="ppe-rate-confirm__badge" aria-hidden="true">
+            <i class="bi bi-percent" id="ppeRateConfirmIcon"></i>
+          </div>
+          <div class="ppe-rate-confirm__value" id="ppeRateConfirmValue">—</div>
+          <p class="ppe-rate-confirm__lead" id="ppeRateConfirmLead">Save this residual value for every PPE ledger card?</p>
+          <p class="text-muted mb-0" id="ppeRateConfirmDetail">
+            The depreciable amount on every card updates. Rate of Depreciation stays 100 divided by useful life.
+          </p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary" id="ppeRateConfirmBtn">
+          <i class="bi bi-check2-all me-1"></i>Save residual value
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {% if total_count and show_all_scope %}
 <div class="card mb-4">
   <div class="card-header">
@@ -97,7 +227,7 @@
   <div class="card-body">
     <div class="ppe-export-bar">
       <a href="{% url 'reports:ppe_ledger_export_all_excel' %}?fund={{ selected_fund }}&year={{ selected_year }}&property_status={{ selected_property_status }}&department={{ selected_department }}"
-         class="btn btn-outline-success btn-sm">
+         class="btn btn-outline-success btn-sm ppe-ledger-download">
         <i class="bi bi-file-earmark-excel me-1"></i>Download All Ledger Cards (Excel)
       </a>
     </div>
@@ -176,9 +306,10 @@
             <th>Date Acquired</th>
             <th>Acquisition Cost</th>
             <th>Useful Life</th>
+            <th>Rate of Depreciation</th>
             <th>Book Value</th>
             <th>Repair History</th>
-            <th>Accountable Officer</th>
+            <th>Assigned To</th>
             <th>Property Status</th>
             <th class="text-end">Actions</th>
           </tr>
@@ -204,6 +335,19 @@
               {% if eq.ledger.annual_depreciation %}
               <small class="text-muted d-block">{{ eq.ledger.annual_depreciation|peso }}/yr</small>
               {% endif %}
+              {% if eq.ledger.depreciation_start_label %}
+              <small class="text-muted d-block">Depreciation Start: {{ eq.ledger.depreciation_start_label }}</small>
+              {% endif %}
+              {% else %}
+              <span class="text-muted">—</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if eq.ledger.rate_label %}
+              <span>{{ eq.ledger.rate_label }}</span>
+              {% if eq.ledger.depreciation_end_label %}
+              <small class="text-muted d-block">Depreciation End: {{ eq.ledger.depreciation_end_label }}</small>
+              {% endif %}
               {% else %}
               <span class="text-muted">—</span>
               {% endif %}
@@ -226,21 +370,79 @@
             </td>
             <td>
               <small>
-                {% if eq.assigned_user %}
+                {% if eq.ledger.accountable_officer %}
+                {{ eq.ledger.accountable_officer }}
+                {% elif eq.assigned_user %}
                 {{ eq.assigned_user.get_full_name|default:eq.assigned_user.username }}
                 {% else %}—{% endif %}
               </small>
             </td>
             <td>{{ eq.property_status|property_status_badge }}</td>
             <td class="text-end">
-              <a href="{% url 'reports:ppe_ledger_excel' eq.pk %}" class="btn btn-sm btn-outline-success" title="Download PPE ledger card">
+              <button class="btn btn-sm btn-outline-primary mb-1" type="button"
+                      data-bs-toggle="collapse" data-bs-target="#ppeSchedule{{ forloop.counter }}"
+                      aria-expanded="false" aria-controls="ppeSchedule{{ forloop.counter }}">
+                <i class="bi bi-journal-text me-1"></i>Card
+              </button>
+              <a href="{% url 'reports:ppe_ledger_excel' eq.pk %}" class="btn btn-sm btn-outline-success ppe-ledger-download" title="Download PPE ledger card">
                 <i class="bi bi-file-earmark-excel me-1"></i>Excel
               </a>
             </td>
           </tr>
+          <tr class="collapse" id="ppeSchedule{{ forloop.counter }}">
+            <td colspan="12" class="bg-light">
+              <div class="p-3">
+                <div class="d-flex flex-wrap gap-4 small mb-2">
+                  <span><strong>Estimated Useful Life:</strong> {{ eq.ledger.useful_life_label|default:"—" }}</span>
+                  <span><strong>Residual value:</strong> {{ residual_percent_label }}</span>
+                  <span><strong>Rate of Depreciation:</strong> {{ eq.ledger.rate_label|default:"—" }}</span>
+                  <span><strong>Depreciation Start:</strong> {{ eq.ledger.depreciation_start_label|default:"—" }}</span>
+                  <span><strong>Depreciation End:</strong> {{ eq.ledger.depreciation_end_label|default:"—" }}</span>
+                </div>
+                <div class="table-responsive">
+                  <table class="table table-sm table-bordered mb-0 bg-white">
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Reference</th>
+                        <th class="text-end">Receipt Qty</th>
+                        <th class="text-end">Unit Cost</th>
+                        <th class="text-end">Total Cost</th>
+                        <th class="text-end">Depreciation</th>
+                        <th class="text-end">Accumulated Depreciation</th>
+                        <th class="text-end">Accumulated Impairment Losses</th>
+                        <th class="text-end">Issues/Transfers/Adjustments</th>
+                        <th class="text-end">Adjusted Cost</th>
+                        <th>Nature of Repair</th>
+                        <th class="text-end">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {% for row in eq.ledger.rows %}
+                      <tr>
+                        <td>{{ row.date|date:"M j, Y"|default:"—" }}</td>
+                        <td>{{ row.reference|default:"—" }}</td>
+                        <td class="text-end">{% if row.qty %}{{ row.qty }}{% else %}—{% endif %}</td>
+                        <td class="text-end">{% if row.unit_cost is None %}—{% else %}{{ row.unit_cost|peso }}{% endif %}</td>
+                        <td class="text-end">{% if row.total_cost is None %}—{% else %}{{ row.total_cost|peso }}{% endif %}</td>
+                        <td class="text-end">{% if row.depreciation is None %}—{% else %}{{ row.depreciation|peso }}{% endif %}</td>
+                        <td class="text-end">{% if row.accumulated is None or row.accumulated == " - " %}—{% else %}{{ row.accumulated|peso }}{% endif %}</td>
+                        <td class="text-end">{% if row.impairment is None or row.impairment == " - " %}—{% else %}{{ row.impairment|peso }}{% endif %}</td>
+                        <td class="text-end">{% if row.adjustment is None or row.adjustment == " - " %}—{% else %}{{ row.adjustment|peso }}{% endif %}</td>
+                        <td class="text-end">{% if row.adjusted_cost is None %}—{% else %}{{ row.adjusted_cost|peso }}{% endif %}</td>
+                        <td>{{ row.repair_nature|default:"—" }}</td>
+                        <td class="text-end">{% if row.repair_amount is None %}—{% else %}{{ row.repair_amount|peso }}{% endif %}</td>
+                      </tr>
+                      {% endfor %}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </td>
+          </tr>
           {% empty %}
           <tr>
-            <td colspan="11">
+            <td colspan="12">
               <div class="ppe-table-empty">
                 <i class="bi bi-inbox"></i>
                 <div>
@@ -260,4 +462,83 @@
     </div>
   </div>
 </div>
+
+{% include 'reports/includes/ppe_ledger_signatory_modal.html' %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  (function () {
+    var form = document.getElementById('ppeRateForm');
+    var modalEl = document.getElementById('ppeRateConfirmModal');
+    if (!form || !modalEl || typeof bootstrap === 'undefined') return;
+
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var rateInput = document.getElementById('residualValue');
+    var rateError = document.getElementById('residualValueError');
+    var confirmBody = document.getElementById('ppeRateConfirmBody');
+    var confirmIcon = document.getElementById('ppeRateConfirmIcon');
+    var confirmValue = document.getElementById('ppeRateConfirmValue');
+    var confirmLead = document.getElementById('ppeRateConfirmLead');
+    var confirmDetail = document.getElementById('ppeRateConfirmDetail');
+    var confirmTitle = document.getElementById('ppeRateConfirmTitle');
+    var confirmBtn = document.getElementById('ppeRateConfirmBtn');
+    function showRateError(message) {
+      if (!rateInput || !rateError) return;
+      rateInput.classList.add('is-invalid');
+      rateError.hidden = false;
+      rateError.textContent = message;
+      rateInput.focus();
+    }
+
+    function clearRateError() {
+      if (!rateInput || !rateError) return;
+      rateInput.classList.remove('is-invalid');
+      rateError.hidden = true;
+    }
+
+    function displayRate(raw) {
+      var number = Number(raw);
+      if (!isFinite(number)) return raw + '%';
+      return String(number).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') + '%';
+    }
+
+    if (rateInput) {
+      rateInput.addEventListener('input', clearRateError);
+    }
+
+    form.addEventListener('submit', function (event) {
+      if (form.dataset.confirmed === '1') {
+        form.dataset.confirmed = '';
+        return;
+      }
+      event.preventDefault();
+
+      var rate = rateInput ? rateInput.value.trim() : '';
+      var parsed = Number(rate);
+      if (!rate || !isFinite(parsed) || parsed < 0 || parsed > 100) {
+        showRateError('Enter a Residual value from 0 to 100.');
+        return;
+      }
+      clearRateError();
+      var depreciable = String(Math.round((100 - parsed) * 100) / 100).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+      confirmTitle.textContent = 'Save Residual value';
+      confirmBody.classList.remove('is-reset');
+      confirmIcon.className = 'bi bi-percent';
+      confirmValue.textContent = displayRate(rate);
+      confirmLead.textContent = 'Save ' + displayRate(rate) + ' as the Residual value for every PPE ledger card?';
+      confirmDetail.textContent = 'Each card will depreciate ' + depreciable + '% of total cost. Rate of Depreciation stays 100 divided by useful life.';
+      confirmBtn.className = 'btn btn-primary';
+      confirmBtn.innerHTML = '<i class="bi bi-check2-all me-1"></i>Save residual value';
+
+      modal.show();
+    });
+
+    confirmBtn.addEventListener('click', function () {
+      form.dataset.confirmed = '1';
+      modal.hide();
+      form.submit();
+    });
+  })();
+</script>
 {% endblock %}

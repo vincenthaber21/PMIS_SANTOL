@@ -195,7 +195,7 @@
             <th>Fund</th>
             <th>Date</th>
             <th>Amount</th>
-            <th>End User</th>
+            <th>Assigned To</th>
             <th>Renewal Due</th>
             <th>Property Status</th>
             <th class="text-end">Actions</th>
@@ -232,10 +232,10 @@
             </td>
             <td>
               <small>
-                {% if par and par.end_user %}
-                {{ par.end_user.get_full_name|default:par.end_user.username }}
-                {% elif eq.assigned_user %}
+                {% if eq.assigned_user %}
                 {{ eq.assigned_user.get_full_name|default:eq.assigned_user.username }}
+                {% elif par and par.end_user %}
+                {{ par.end_user.get_full_name|default:par.end_user.username }}
                 {% else %}—{% endif %}
               </small>
             </td>

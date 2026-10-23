@@ -84,7 +84,11 @@ class Command(BaseCommand):
         self.stdout.write(f'  ✔ {len(depts)} offices / departments')
 
         # ── 1b. Roles ────────────────────────────────────────────────────
-        role_names = ['Admin', 'Property Custodian', 'Supply Officer', 'Technician', 'Employee']
+        role_names = [
+            'Admin', 'Property Custodian', 'Supply Officer', 'Technician', 'Employee',
+            Role.NAME_MUNICIPAL_ACCOUNTANT, Role.NAME_ACCOUNTING_CLERK_I,
+            Role.NAME_JO, Role.NAME_COS,
+        ]
         roles = {}
         for name in role_names:
             role, created = Role.objects.get_or_create(

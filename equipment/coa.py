@@ -485,8 +485,21 @@ def get_ppe_equipment():
 
     return (
         Equipment.objects
-        .select_related('category', 'department', 'assigned_user', 'supplier', 'fund_source', 'property_status')
-        .prefetch_related('borrow_requests', 'assignment_history')
+        .select_related(
+            'category',
+            'department',
+            'assigned_user',
+            'assigned_user__department',
+            'supplier',
+            'fund_source',
+            'property_status',
+        )
+        .prefetch_related(
+            'borrow_requests',
+            'assignment_history',
+            'assignment_history__user',
+            'assignment_history__user__department',
+        )
         .exclude(status='Retired')
         .filter(classification=CLASSIFICATION_PPE)
         .order_by('property_number')

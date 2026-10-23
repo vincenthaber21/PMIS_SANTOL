@@ -204,13 +204,20 @@ def get_active_par_for_equipment(equipment):
                 PropertyAcknowledgmentReceipt.STATUS_DUE,
             ],
         )
-        .select_related('par', 'par__end_user', 'par__custodian')
+        .select_related(
+            'par',
+            'par__end_user',
+            'par__custodian',
+            'equipment__assigned_user',
+        )
         .order_by('-par__date_issued')
         .first()
     )
-    if item:
-        item.par.refresh_status(save=True)
-    return item.par if item else None
+    if not item:
+        return None
+    sync_par_end_user(item.par, equipment=equipment)
+    item.par.refresh_status(save=True)
+    return item.par
 
 
 def fix_par_custodian(par, save=True):
@@ -223,13 +230,18 @@ def fix_par_custodian(par, save=True):
     return par
 
 
-def sync_par_end_user(par, save=True):
-    """Keep PAR end_user aligned with the equipment assignee."""
-    item = par.items.select_related('equipment__assigned_user').first()
-    if item and item.equipment.assigned_user_id and par.end_user_id != item.equipment.assigned_user_id:
-        par.end_user = item.equipment.assigned_user
-        if save:
-            par.save(update_fields=['end_user_id'])
+def sync_par_end_user(par, equipment=None, save=True):
+    """Keep PAR end_user aligned with the equipment's latest assignee."""
+    if equipment is None:
+        item = par.items.select_related('equipment__assigned_user').first()
+        equipment = item.equipment if item else None
+    if not equipment or not equipment.assigned_user_id:
+        return par
+    if par.end_user_id == equipment.assigned_user_id:
+        return par
+    par.end_user = equipment.assigned_user
+    if save:
+        par.save(update_fields=['end_user_id'])
     return par
 
 

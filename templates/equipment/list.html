@@ -12,7 +12,8 @@
         <h1>Equipment Inventory</h1>
         <div class="breadcrumb">
           {{ total_count }} record{{ total_count|pluralize }}
-          {% if employee_own_view %} · assigned to you{% endif %}
+          {% if department_head_view %} · {{ request.user.department }} department
+          {% elif employee_own_view %} · assigned to you{% endif %}
         </div>
       </div>
     </div>
@@ -70,6 +71,12 @@
             <label class="eq-filter-label" for="id_classification">Equipment Type</label>
             {{ filter_form.classification }}
           </div>
+          {% if show_department_filter %}
+          <div class="filter-field filter-field-select">
+            <label class="eq-filter-label" for="id_department">Department</label>
+            {{ filter_form.department }}
+          </div>
+          {% endif %}
           <div class="filter-field filter-field-select">
             <label class="eq-filter-label" for="id_category">Category</label>
             {{ filter_form.category }}
@@ -78,7 +85,7 @@
             <label class="eq-filter-label" for="id_property_status">Property Status</label>
             {{ filter_form.property_status }}
           </div>
-          {% if request.user.sees_full_equipment_list %}
+          {% if show_assigned_filter %}
           <div class="filter-field filter-field-assigned">
             <label class="eq-filter-label" for="id_assigned_user">Assigned User</label>
             {{ filter_form.assigned_user }}
@@ -98,6 +105,32 @@
       </form>
     </div>
   </div>
+
+  {% if department_head_view and dept_staff_equipment %}
+  <div class="card mb-3 dept-staff-monitor">
+    <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+      <div>
+        <span><i class="bi bi-people-fill me-1"></i>Department Staff Equipment</span>
+        <span class="card-subtitle">Click a staff member to filter inventory under them</span>
+      </div>
+      {% if request.GET.assigned_user %}
+      <a href="{% url 'equipment:list' %}" class="btn btn-sm btn-outline-secondary">Show all</a>
+      {% endif %}
+    </div>
+    <div class="card-body">
+      <div class="dept-staff-grid">
+        {% for staff in dept_staff_equipment %}
+        <a class="dept-staff-chip{% if staff.is_selected %} is-active{% endif %}"
+           href="?{% for key, value in request.GET.items %}{% if key != 'page' and key != 'assigned_user' %}{{ key }}={{ value|urlencode }}&{% endif %}{% endfor %}assigned_user={% if staff.user_id %}{{ staff.user_id }}{% else %}unassigned{% endif %}">
+          <span class="dept-staff-chip__name">{{ staff.label }}</span>
+          {% if staff.role %}<span class="dept-staff-chip__role">{{ staff.role }}</span>{% endif %}
+          <span class="dept-staff-chip__count">{{ staff.count }} item{{ staff.count|pluralize }}</span>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
 
   {% if selected_batch %}
   <div class="alert eq-batch-banner d-flex align-items-start justify-content-between flex-wrap gap-2 mb-3" role="status">
@@ -195,10 +228,14 @@
                 <a href="{% url 'equipment:detail' eq.pk %}" class="eq-item-name">
                   {{ eq.display_name }}
                 </a>
-                {% if request.user.sees_full_equipment_list and eq.assigned_user %}
+                {% if show_assigned_filter %}
                 <div class="eq-item-meta">
                   <i class="bi bi-person"></i>
+                  {% if eq.assigned_user %}
                   {{ eq.assigned_user.get_full_name|default:eq.assigned_user.username }}
+                  {% else %}
+                  Unassigned
+                  {% endif %}
                 </div>
                 {% endif %}
               </td>
@@ -417,6 +454,58 @@
 
 {% block extra_css %}
 <style>
+  .dept-staff-monitor .card-subtitle {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: #64748b;
+    margin-top: 0.15rem;
+  }
+  .dept-staff-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+  .dept-staff-chip {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 9.5rem;
+    padding: 0.7rem 0.9rem;
+    border-radius: 12px;
+    border: 1px solid #e2e8f0;
+    background: #f8fafc;
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  }
+  .dept-staff-chip:hover {
+    border-color: #94a3b8;
+    background: #fff;
+    color: inherit;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  }
+  .dept-staff-chip.is-active {
+    border-color: #1B1464;
+    background: #f0edff;
+    box-shadow: inset 0 0 0 1px #1B1464;
+  }
+  .dept-staff-chip__name {
+    font-weight: 600;
+    font-size: 0.92rem;
+    color: #0f172a;
+  }
+  .dept-staff-chip__role {
+    font-size: 0.72rem;
+    color: #64748b;
+  }
+  .dept-staff-chip__count {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #1B1464;
+    margin-top: 0.2rem;
+  }
+
   .eq-tools {
     display: flex;
     flex-wrap: wrap;

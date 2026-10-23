@@ -1,0 +1,248 @@
+{# Pre-download Prepared by / Noted by picker for PPE ledger Excel. #}
+<div class="modal fade" id="ppeLedgerSignatoryModal" tabindex="-1" aria-labelledby="ppeLedgerSignatoryModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="border-radius:12px;">
+      <div class="modal-header border-0 pb-0">
+        <h5 class="modal-title fw-600" id="ppeLedgerSignatoryModalLabel">
+          <i class="bi bi-pen me-2"></i>PPE Ledger signatories
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body pt-2">
+        <p class="text-muted small mb-3">
+          Choose who appears on the card before download. Automatic uses the active
+          Accounting Clerk I and Municipal Accountant users in the system.
+        </p>
+        <div class="row g-4">
+          <div class="col-md-6">
+            <h6 class="fw-600 mb-2">Prepared by</h6>
+            <div class="btn-group w-100 mb-2" role="group" aria-label="Prepared by mode">
+              <input type="radio" class="btn-check" name="ppePreparedMode" id="ppePreparedModeAuto" value="auto" checked>
+              <label class="btn btn-outline-secondary btn-sm" for="ppePreparedModeAuto">Automatic</label>
+              <input type="radio" class="btn-check" name="ppePreparedMode" id="ppePreparedModeUser" value="user"
+                     {% if not ppe_clerk_choices %}disabled{% endif %}>
+              <label class="btn btn-outline-secondary btn-sm" for="ppePreparedModeUser">Select user</label>
+              <input type="radio" class="btn-check" name="ppePreparedMode" id="ppePreparedModeManual" value="manual">
+              <label class="btn btn-outline-secondary btn-sm" for="ppePreparedModeManual">Manual</label>
+            </div>
+            <div id="ppePreparedAutoPreview" class="border rounded bg-light px-3 py-2 small mb-2">
+              <div class="fw-semibold" id="ppePreparedAutoName">
+                {{ ppe_default_signatories.prepared_by_name|default:"—" }}
+              </div>
+              <div class="text-muted" id="ppePreparedAutoPosition">
+                {{ ppe_default_signatories.prepared_by_position|default:"Accounting Clerk I" }}
+              </div>
+            </div>
+            <div id="ppePreparedUserFields" class="d-none mb-2">
+              <label class="form-label small fw-600" for="ppePreparedUser">Accounting Clerk I</label>
+              <select id="ppePreparedUser" class="form-select form-select-sm">
+                {% for clerk in ppe_clerk_choices %}
+                <option value="{{ clerk.pk }}"
+                        data-name="{{ clerk.get_full_name|default:clerk.username }}"
+                        data-position="{{ clerk.role.name }}"
+                        {% if forloop.first %}selected{% endif %}>
+                  {{ clerk.get_full_name|default:clerk.username }}
+                </option>
+                {% empty %}
+                <option value="">No Accounting Clerk I users</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div id="ppePreparedManualFields" class="d-none">
+              <label class="form-label small fw-600" for="ppePreparedName">Name</label>
+              <input type="text" class="form-control form-control-sm mb-2" id="ppePreparedName"
+                     maxlength="200" placeholder="Full name">
+              <label class="form-label small fw-600" for="ppePreparedPosition">Position</label>
+              <input type="text" class="form-control form-control-sm" id="ppePreparedPosition"
+                     maxlength="200" value="Accounting Clerk I" placeholder="Accounting Clerk I">
+            </div>
+          </div>
+          <div class="col-md-6">
+            <h6 class="fw-600 mb-2">Noted by</h6>
+            <div class="btn-group w-100 mb-2" role="group" aria-label="Noted by mode">
+              <input type="radio" class="btn-check" name="ppeNotedMode" id="ppeNotedModeAuto" value="auto" checked>
+              <label class="btn btn-outline-secondary btn-sm" for="ppeNotedModeAuto">Automatic</label>
+              <input type="radio" class="btn-check" name="ppeNotedMode" id="ppeNotedModeUser" value="user"
+                     {% if not ppe_accountant_choices %}disabled{% endif %}>
+              <label class="btn btn-outline-secondary btn-sm" for="ppeNotedModeUser">Select user</label>
+              <input type="radio" class="btn-check" name="ppeNotedMode" id="ppeNotedModeManual" value="manual">
+              <label class="btn btn-outline-secondary btn-sm" for="ppeNotedModeManual">Manual</label>
+            </div>
+            <div id="ppeNotedAutoPreview" class="border rounded bg-light px-3 py-2 small mb-2">
+              <div class="fw-semibold" id="ppeNotedAutoName">
+                {{ ppe_default_signatories.noted_by_name|default:"—" }}
+              </div>
+              <div class="text-muted" id="ppeNotedAutoPosition">
+                {{ ppe_default_signatories.noted_by_position|default:"Municipal Accountant" }}
+              </div>
+            </div>
+            <div id="ppeNotedUserFields" class="d-none mb-2">
+              <label class="form-label small fw-600" for="ppeNotedUser">Municipal Accountant</label>
+              <select id="ppeNotedUser" class="form-select form-select-sm">
+                {% for accountant in ppe_accountant_choices %}
+                <option value="{{ accountant.pk }}"
+                        data-name="{{ accountant.get_full_name|default:accountant.username }}"
+                        data-position="{{ accountant.role.name }}"
+                        {% if forloop.first %}selected{% endif %}>
+                  {{ accountant.get_full_name|default:accountant.username }}
+                </option>
+                {% empty %}
+                <option value="">No Municipal Accountant users</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div id="ppeNotedManualFields" class="d-none">
+              <label class="form-label small fw-600" for="ppeNotedName">Name</label>
+              <input type="text" class="form-control form-control-sm mb-2" id="ppeNotedName"
+                     maxlength="200" placeholder="Full name">
+              <label class="form-label small fw-600" for="ppeNotedPosition">Position</label>
+              <input type="text" class="form-control form-control-sm" id="ppeNotedPosition"
+                     maxlength="200" value="Municipal Accountant" placeholder="Municipal Accountant">
+            </div>
+          </div>
+        </div>
+        <div class="alert alert-warning py-2 px-3 small mt-3 mb-0 d-none" id="ppeSignatoryError" role="alert"></div>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-success" id="ppeSignatoryConfirmBtn">
+          <i class="bi bi-file-earmark-excel me-1"></i>Download Excel
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  // This include is rendered in the page body, before Bootstrap loads.
+  function whenBootstrapReady(fn) {
+    if (typeof bootstrap !== 'undefined') {
+      fn();
+      return;
+    }
+    window.addEventListener('load', fn, { once: true });
+  }
+
+  whenBootstrapReady(function () {
+    var modalEl = document.getElementById('ppeLedgerSignatoryModal');
+    if (!modalEl || typeof bootstrap === 'undefined') return;
+
+    var modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    var pendingUrl = '';
+    var errorEl = document.getElementById('ppeSignatoryError');
+    var confirmBtn = document.getElementById('ppeSignatoryConfirmBtn');
+
+    function selectedMode(name) {
+      var el = document.querySelector('input[name="' + name + '"]:checked');
+      return el ? el.value : 'auto';
+    }
+
+    function togglePreparedFields() {
+      var mode = selectedMode('ppePreparedMode');
+      document.getElementById('ppePreparedAutoPreview').classList.toggle('d-none', mode !== 'auto');
+      document.getElementById('ppePreparedUserFields').classList.toggle('d-none', mode !== 'user');
+      document.getElementById('ppePreparedManualFields').classList.toggle('d-none', mode !== 'manual');
+    }
+
+    function toggleNotedFields() {
+      var mode = selectedMode('ppeNotedMode');
+      document.getElementById('ppeNotedAutoPreview').classList.toggle('d-none', mode !== 'auto');
+      document.getElementById('ppeNotedUserFields').classList.toggle('d-none', mode !== 'user');
+      document.getElementById('ppeNotedManualFields').classList.toggle('d-none', mode !== 'manual');
+    }
+
+    function showError(message) {
+      if (!errorEl) return;
+      errorEl.textContent = message;
+      errorEl.classList.remove('d-none');
+    }
+
+    function clearError() {
+      if (!errorEl) return;
+      errorEl.textContent = '';
+      errorEl.classList.add('d-none');
+    }
+
+    function buildDownloadUrl() {
+      var url = new URL(pendingUrl, window.location.origin);
+      var preparedMode = selectedMode('ppePreparedMode');
+      var notedMode = selectedMode('ppeNotedMode');
+      url.searchParams.set('prepared_mode', preparedMode);
+      url.searchParams.set('noted_mode', notedMode);
+
+      if (preparedMode === 'user') {
+        var preparedUser = document.getElementById('ppePreparedUser');
+        if (!preparedUser || !preparedUser.value) {
+          showError('Select an Accounting Clerk I user, or switch to Automatic / Manual.');
+          return null;
+        }
+        url.searchParams.set('prepared_by', preparedUser.value);
+      } else if (preparedMode === 'manual') {
+        var preparedName = (document.getElementById('ppePreparedName').value || '').trim();
+        var preparedPosition = (document.getElementById('ppePreparedPosition').value || '').trim();
+        if (!preparedName) {
+          showError('Enter a Prepared by name, or switch to Automatic / Select user.');
+          return null;
+        }
+        url.searchParams.set('prepared_by_name', preparedName);
+        url.searchParams.set('prepared_by_position', preparedPosition || 'Accounting Clerk I');
+      }
+
+      if (notedMode === 'user') {
+        var notedUser = document.getElementById('ppeNotedUser');
+        if (!notedUser || !notedUser.value) {
+          showError('Select a Municipal Accountant user, or switch to Automatic / Manual.');
+          return null;
+        }
+        url.searchParams.set('noted_by', notedUser.value);
+      } else if (notedMode === 'manual') {
+        var notedName = (document.getElementById('ppeNotedName').value || '').trim();
+        var notedPosition = (document.getElementById('ppeNotedPosition').value || '').trim();
+        if (!notedName) {
+          showError('Enter a Noted by name, or switch to Automatic / Select user.');
+          return null;
+        }
+        url.searchParams.set('noted_by_name', notedName);
+        url.searchParams.set('noted_by_position', notedPosition || 'Municipal Accountant');
+      }
+
+      return url.toString();
+    }
+
+    document.querySelectorAll('input[name="ppePreparedMode"]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        clearError();
+        togglePreparedFields();
+      });
+    });
+    document.querySelectorAll('input[name="ppeNotedMode"]').forEach(function (el) {
+      el.addEventListener('change', function () {
+        clearError();
+        toggleNotedFields();
+      });
+    });
+
+    document.querySelectorAll('.ppe-ledger-download').forEach(function (link) {
+      link.addEventListener('click', function (event) {
+        event.preventDefault();
+        pendingUrl = link.getAttribute('href') || '';
+        if (!pendingUrl) return;
+        clearError();
+        document.getElementById('ppePreparedModeAuto').checked = true;
+        document.getElementById('ppeNotedModeAuto').checked = true;
+        togglePreparedFields();
+        toggleNotedFields();
+        modal.show();
+      });
+    });
+
+    confirmBtn.addEventListener('click', function () {
+      clearError();
+      var downloadUrl = buildDownloadUrl();
+      if (!downloadUrl) return;
+      modal.hide();
+      window.location.href = downloadUrl;
+    });
+  });
+})();
+</script>

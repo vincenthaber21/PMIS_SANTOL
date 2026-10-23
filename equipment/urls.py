@@ -12,6 +12,7 @@ urlpatterns = [
     path('locations/<int:pk>/edit/', views.location_edit, name='location_edit'),
     path('locations/<int:pk>/delete/', views.location_delete, name='location_delete'),
     path('departments/create/', views.department_create, name='department_create'),
+    path('departments/users/', views.department_user_list, name='department_user_list'),
     path('categories/', views.category_list, name='category_list'),
     path('categories/create/', views.category_create, name='category_create'),
     path('categories/<int:pk>/edit/', views.category_edit, name='category_edit'),

@@ -144,8 +144,8 @@ def _split_property_number(property_number):
     """
     Parse a property number into a dict, or return None.
 
-    Standard layout: {YEAR}-{CATEGORY}-{ITEM COUNT}-{DEPARTMENT}
-    Example: 2027-05-01-001-HRMO
+    Standard layout: {YEAR}-{CATEGORY}-{SERIES}-{DEPARTMENT}
+    Example: 2026-05-11-002-XX
     The category code may itself contain hyphens (``05-01``).
 
     Legacy layout: {PREFIX}-{FUND}-{YEAR}-{CLASSIFICATION}-{SEQUENCE}
@@ -233,7 +233,7 @@ def _format_item_sequence(sequence):
 
 
 def _format_standard_number(year, category_code, sequence, department_code):
-    """year-category-item count-department, e.g. 2027-05-01-001-HRMO."""
+    """year-category-series-department, e.g. 2026-05-11-002-XX."""
     return f'{year}-{category_code}-{_format_item_sequence(sequence)}-{department_code}'
 
 
@@ -327,10 +327,11 @@ def _next_sequence(*, purchase_date=None, form_prefix=None, lgu_label=None, excl
 
 def _next_standard_sequence(*, year, category_code, exclude_pk=None):
     """
-    Next 3-digit item count for this year and category.
+    Next 3-digit series for this year and category.
 
-    The counter is shared by every department and resets each calendar year
-    (the first item of a category is 001).
+    The counter follows the category code (for example 05-11), not the
+    article/item name. Every department and every article in that category
+    shares it, and it resets each calendar year (the first item is 001).
     """
     from .models import Equipment
 
@@ -398,12 +399,13 @@ def generate_property_number(
     """
     Build a property number from equipment attributes.
 
-    Standard layout: {YEAR}-{CATEGORY}-{ITEM COUNT}-{DEPARTMENT}
-    Example: 2027-05-01-001-HRMO
+    Standard layout: {YEAR}-{CATEGORY}-{SERIES}-{DEPARTMENT}
+    Example: 2026-05-11-002-XX
 
-    The item count is 001, 002, … for that category in the acquisition year.
-    It resets each calendar year. Changing the department keeps the item count
-    and only replaces the office code.
+    The series is 001, 002, … for that category in the acquisition year.
+    Article/item name does not start a new series. The counter resets each
+    calendar year. Changing the department keeps the series and only replaces
+    the office code.
 
     Legacy mode on: {LGU_CODE}-{FUND}-{YEAR}-{CLASSIFICATION}-{SEQUENCE}
     Examples: LGU-SANTOL-201-2027-PR-0001, 0621-201-2027-PR-0001
@@ -489,7 +491,7 @@ def _generate_standard_property_numbers(
     exclude_pk=None,
     current_property_number=None,
 ):
-    """year-category-item count-department, e.g. 2027-05-01-001-HRMO."""
+    """year-category-series-department, e.g. 2026-05-11-002-XX."""
     year, category_code, department_code = _standard_parts(
         purchase_date=purchase_date,
         category=category,
@@ -524,7 +526,7 @@ def save_new_equipment_with_property_number(instance, *, max_attempts=25):
     """
     Insert new equipment with a collision-safe, auto-incremented control number.
 
-    The item count increments once per category and year, and resets to 001 when the
+    The series increments once per category and year, and resets to 001 when the
     year changes. Because ``property_number`` is the primary
     key, this forces an INSERT so a duplicate control number raises an error
     instead of silently overwriting an existing record. On collision (e.g. two
@@ -598,7 +600,7 @@ def property_number_for_current_settings(equipment):
     """
     Property number for this equipment under the current Site settings.
 
-    Standard mode uses year-category-item count-department. Legacy mode keeps
+    Standard mode uses year-category-series-department. Legacy mode keeps
     fund, year, classification, and sequence, and only swaps the LGU prefix.
     """
     parsed = _split_property_number(
@@ -782,8 +784,8 @@ def rekey_equipment_for_edit(equipment, *, max_attempts=25):
     After an equipment edit, rename its property number (the primary key) when
     the year, category, or department changed.
 
-    The item count stays the same when only the department changes. A new item
-    count is assigned when the year or category changes. Numbers already stored
+    The series stays the same when only the department changes. A new series
+    is assigned when the year or category changes. Numbers already stored
     in the legacy layout are left as-is while standard numbering is active.
 
     Returns the equipment instance (with its possibly-updated primary key).
@@ -913,6 +915,10 @@ def preview_property_number(
         category_id=category_id,
     )
     form_prefix = _form_type_prefix(acquisition_cost=acquisition_cost, category=category)
+    parsed_number = _split_property_number(property_number)
+    series = ''
+    if parsed_number and parsed_number['format'] == 'standard':
+        series = _format_item_sequence(parsed_number['sequence'])
 
     unique_per_unit = unique_property_numbers_enabled()
     return {
@@ -929,6 +935,8 @@ def preview_property_number(
         'fund_cluster': _fund_cluster_code(fund_source),
         'year_acquired': f'{_parse_date(purchase_date).year:04d}',
         'category_code': _category_number(category),
+        'series': series,
+        'series_by': 'category',
         'department_code': _department_code(department),
         'classification_code': _classification_code(category),
         'form_type': form_prefix,

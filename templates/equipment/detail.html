@@ -509,6 +509,10 @@
               <div class="eq-field__value">{{ equipment.estimated_useful_life }} years</div>
             </div>
             <div class="eq-field">
+              <span class="eq-field__label">Rate of Depreciation</span>
+              <div class="eq-field__value">{{ equipment.depreciation_rate_label }}</div>
+            </div>
+            <div class="eq-field">
               <span class="eq-field__label">COA classification</span>
               <div class="eq-field__value">{{ equipment.classification|classification_badge }}</div>
             </div>
@@ -633,10 +637,11 @@
         </div>
       </div>
 
+      {% if user.can_access_ppe_ledger %}
       <div class="eq-section">
         <div class="eq-section__head">
           <h2 class="eq-section__title"><i class="bi bi-journal-bookmark"></i> Property, plant and equipment ledger card</h2>
-          <a href="{% url 'reports:ppe_ledger_excel' equipment.pk %}" class="btn btn-sm btn-primary">
+          <a href="{% url 'reports:ppe_ledger_excel' equipment.pk %}" class="btn btn-sm btn-primary ppe-ledger-download">
             <i class="bi bi-file-earmark-excel me-1"></i>Download Ledger
           </a>
         </div>
@@ -647,6 +652,7 @@
           </p>
         </div>
       </div>
+      {% endif %}
       {% endif %}
 
       {% if equipment.classification != 'PPE' %}
@@ -918,6 +924,10 @@
 </div>
 
 {% include 'equipment/includes/equipment_update_loading.html' %}
+
+{% if user.can_access_ppe_ledger and equipment.classification == 'PPE' %}
+{% include 'reports/includes/ppe_ledger_signatory_modal.html' %}
+{% endif %}
 
 <div class="modal fade" id="inventoryTagPrintModal" tabindex="-1" aria-labelledby="inventoryTagPrintModalLabel" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered">

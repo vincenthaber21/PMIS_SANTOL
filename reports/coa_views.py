@@ -1,10 +1,25 @@
 """COA Forms & Ledgers views — printable PAR, ICS, SPC, SPLC, RPCSP."""
-from django.shortcuts import render, get_object_or_404
+from urllib.parse import urlencode
+
+from django.contrib import messages
+from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
-from core.decorators import insights_login_required, reports_login_required
+from django.urls import reverse
+from core.decorators import (
+    insights_login_required,
+    ppe_ledger_required,
+    reports_login_required,
+)
 from django.http import HttpResponse, Http404
 
-from core.signatories import resolve_par_download_supply_officer, parse_par_export_signature
+from core.signatories import (
+    accounting_clerk_users,
+    municipal_accountant_users,
+    parse_par_export_signature,
+    parse_ppe_ledger_signatories,
+    resolve_par_download_supply_officer,
+    resolve_ppe_ledger_signatories,
+)
 
 from equipment.models import Equipment, PropertyAcknowledgmentReceipt, InventoryCustodianSlip, Department, PropertyStatus
 from accounts.models import User
@@ -103,7 +118,7 @@ def _find_issuance_event(reference_type, reference_id):
 
 
 def _user_sees_all_par_register(user):
-    """Admin, Property Custodian, and Supply Officer see organization-wide PAR register."""
+    """Admin, custodian, supply officer, and municipal accountant see the full PAR register."""
     return user.sees_full_dashboard()
 
 
@@ -283,16 +298,21 @@ def _ppe_ledger_list(request):
     from decimal import Decimal
 
     from core.models import SiteSettings
-    from equipment.ppe_ledger import build_ppe_ledger
+    from equipment.ppe_ledger import build_ppe_ledger, format_rate_percent, rate_input_value, residual_percent_from_site
+
+    from equipment.par import get_active_par_for_equipment
 
     show_all_scope = _user_sees_all_par_register(request.user)
     qs, fund, year, property_status, department = _par_register_queryset(request)
     qs = qs.prefetch_related('repairs')
     site = SiteSettings.get_solo()
+    residual_percent = residual_percent_from_site(site)
     equipment_list = list(qs)
     total_cost = Decimal('0')
     total_book = Decimal('0')
     for equipment in equipment_list:
+        # Keep PAR end_user aligned so PPE ledger / PAR register show the same assignee
+        get_active_par_for_equipment(equipment)
         card = build_ppe_ledger(equipment, site=site)
         equipment.ledger = card
         total_cost += card['acquisition_cost']
@@ -324,44 +344,131 @@ def _ppe_ledger_list(request):
         'total_cost': total_cost,
         'total_book': total_book,
         'depreciable_percent': site.ppe_depreciable_percent,
+        'depreciable_percent_label': format_rate_percent(site.ppe_depreciable_percent),
+        'residual_percent': residual_percent,
+        'residual_percent_label': format_rate_percent(residual_percent),
+        'residual_percent_input': rate_input_value(residual_percent),
         'show_all_scope': show_all_scope,
+        'can_edit_depreciation_rate': request.user.can_edit_depreciation_rate,
+        'ppe_clerk_choices': list(accounting_clerk_users()),
+        'ppe_accountant_choices': list(municipal_accountant_users()),
+        'ppe_default_signatories': resolve_ppe_ledger_signatories(site=site),
     }
     return context, qs, site
 
 
-@reports_login_required
+def _ppe_download_signatories(request, site):
+    """Signatories chosen in the pre-download modal (or system defaults)."""
+    return parse_ppe_ledger_signatories(request, site=site)
+
+
+def _ppe_ledger_register_redirect(request):
+    """Return to the ledger register, keeping the filters posted with the rate form."""
+    params = {}
+    for key in ('fund', 'year', 'property_status', 'department'):
+        value = (request.POST.get(key) or '').strip()
+        if value:
+            params[key] = value
+    url = reverse('reports:ppe_ledger_register')
+    if params:
+        url = f'{url}?{urlencode(params)}'
+    return redirect(url)
+
+
+@ppe_ledger_required
 def ppe_ledger_register(request):
     """PPE Ledger Card register — Appendix 70 for capitalized property."""
     context, _qs, _site = _ppe_ledger_list(request)
     return render(request, 'reports/ppe_ledger_register.html', context)
 
 
-@reports_login_required
+@ppe_ledger_required
+def ppe_ledger_update_rate(request):
+    """Save the residual value used by every PPE ledger card."""
+    from decimal import Decimal, InvalidOperation
+
+    from core.models import AuditLog, SiteSettings
+    from equipment.ppe_ledger import format_rate_percent, residual_percent_from_site
+
+    if request.method != 'POST':
+        return redirect('reports:ppe_ledger_register')
+    if not request.user.can_edit_depreciation_rate:
+        messages.error(request, 'Access denied.')
+        return _ppe_ledger_register_redirect(request)
+
+    raw = (request.POST.get('residual_value') or '').strip().rstrip('%')
+    if not raw:
+        messages.error(request, 'Enter a Residual value between 0 and 100.')
+        return _ppe_ledger_register_redirect(request)
+    try:
+        residual = Decimal(raw)
+    except InvalidOperation:
+        messages.error(request, 'Enter a Residual value between 0 and 100.')
+        return _ppe_ledger_register_redirect(request)
+    if residual < 0 or residual > 100:
+        messages.error(request, 'Enter a Residual value between 0 and 100.')
+        return _ppe_ledger_register_redirect(request)
+    residual = residual.quantize(Decimal('0.01'))
+    depreciable = (Decimal('100') - residual).quantize(Decimal('0.01'))
+
+    site = SiteSettings.get_solo()
+    current = residual_percent_from_site(site)
+    if current != residual:
+        site.ppe_depreciable_percent = depreciable
+        site.save(update_fields=['ppe_depreciable_percent'])
+        residual_label = format_rate_percent(residual)
+        depreciable_label = format_rate_percent(depreciable)
+        AuditLog.objects.create(
+            user=request.user,
+            action='UPDATE',
+            model_name='SiteSettings',
+            object_id='1',
+            details=(
+                f'Residual value set to {residual_label}. '
+                f'Depreciable amount is {depreciable_label} of total cost.'
+            ),
+        )
+        messages.success(
+            request,
+            f'Residual value saved: {residual_label} of total cost. '
+            f'Each PPE ledger card depreciates {depreciable_label}. '
+            'Rate of Depreciation stays 100 ÷ each item’s useful life.',
+        )
+    else:
+        messages.info(request, 'No change to the Residual value.')
+    return _ppe_ledger_register_redirect(request)
+
+
+@ppe_ledger_required
 def ppe_ledger_export_all_excel(request):
     """Download every filtered PPE ledger card in one workbook."""
     from .ppe_ledger_excel import generate_all_ppe_ledger_excel
 
-    if not _user_sees_all_par_register(request.user):
-        raise Http404('Access denied.')
     _context, qs, site = _ppe_ledger_list(request)
     if not qs.exists():
         raise Http404('No PPE ledger cards match the current filters.')
-    buffer, filename = generate_all_ppe_ledger_excel(qs, site=site)
+    signatories = _ppe_download_signatories(request, site)
+    buffer, filename = generate_all_ppe_ledger_excel(
+        qs, site=site, signatory_overrides=signatories,
+    )
     return _excel_response(buffer, filename)
 
 
-@login_required
+@ppe_ledger_required
 def ppe_ledger_excel(request, equipment_id):
     """Download the Appendix 70 ledger card for one PPE item."""
+    from core.models import SiteSettings
     from .ppe_ledger_excel import generate_ppe_ledger_excel
 
     equipment = get_object_or_404(
         get_ppe_equipment().prefetch_related('repairs'),
         pk=equipment_id,
     )
-    if not request.user.can_view_all_equipment() and equipment.assigned_user_id != request.user.id:
-        raise Http404('Access denied.')
-    buffer, filename = generate_ppe_ledger_excel(equipment)
+    site = SiteSettings.get_solo()
+    signatories = _ppe_download_signatories(request, site)
+    buffer, filename = generate_ppe_ledger_excel(
+        equipment, site=site, signatory_overrides=signatories,
+    )
     return _excel_response(buffer, filename)
 
 
@@ -599,10 +706,17 @@ def ics_print_equipment(request, equipment_id):
 @login_required
 def ics_print(request, pk):
     """Print ICS (Appendix 59) by ICS record ID."""
+    from equipment.ics import sync_ics_received_by
+
     ics = get_object_or_404(
-        InventoryCustodianSlip.objects.prefetch_related('items'),
+        InventoryCustodianSlip.objects.prefetch_related(
+            'items__equipment__assigned_user',
+            'items__equipment__assigned_user__department',
+            'items__equipment__assigned_user__role',
+        ),
         pk=pk,
     )
+    sync_ics_received_by(ics)
     buffer, filename = generate_ics_pdf(ics)
     return _pdf_response(buffer, filename)
 
@@ -677,6 +791,8 @@ def par_print_equipment(request, equipment_id):
 @login_required
 def par_print(request, pk):
     """Print PAR (Annex A.1) by PAR record ID."""
+    from equipment.par import sync_par_end_user
+
     par = get_object_or_404(
         PropertyAcknowledgmentReceipt.objects.prefetch_related(
             'items__equipment__assigned_user__role',
@@ -684,6 +800,7 @@ def par_print(request, pk):
         ),
         pk=pk,
     )
+    sync_par_end_user(par)
     pdf_kwargs = _par_pdf_kwargs(request, par=par)
     buffer, filename = generate_par_pdf(par, **pdf_kwargs)
     return _pdf_response(buffer, filename)

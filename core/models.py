@@ -12,7 +12,7 @@ class SiteSettings(models.Model):
     site_short_name = models.CharField(
         max_length=50,
         default='PMS',
-        help_text='Short name shown in the sidebar and page titles (e.g. PMS).',
+        help_text='Short name shown in the sidebar, page titles, and as the email sender name (e.g. PMS).',
     )
     site_full_name = models.CharField(
         max_length=200,
@@ -58,7 +58,8 @@ class SiteSettings(models.Model):
         help_text=(
             'When enabled, auto-generated property numbers start with the LGU code above '
             '(e.g. LGU-SANTOL-201-2027-PR-0001 or 0621-201-2027-PR-0001). When disabled, '
-            'they use year-category-item count-department (e.g. 2027-05-01-001-HRMO).'
+            'they use year-category-series-department (e.g. 2026-05-11-002-XX). '
+            'The series counts equipment in that category for the year.'
         ),
     )
     lgu_municipality = models.CharField(
@@ -181,39 +182,64 @@ class SiteSettings(models.Model):
         validators=[MinValueValidator(Decimal('0')), MaxValueValidator(Decimal('100'))],
         verbose_name='Depreciable value (%)',
         help_text=(
-            'Percent of acquisition cost that is depreciated on the PPE ledger card '
+            'Percent of total cost that is depreciated on the PPE ledger card '
             '(Appendix 70). 95 leaves a 5% residual value. '
+            'Admins change this as Residual value on the PPE ledger page. '
             'A purchase on days 1–15 starts depreciation in that month; '
             'day 16 or later starts on the first day of the next month.'
+        ),
+    )
+    ppe_depreciation_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal('0')), MaxValueValidator(Decimal('100'))],
+        verbose_name='Rate of Depreciation (%)',
+        help_text=(
+            'Not used on the PPE ledger card. Each card prints 100 ÷ useful life. '
+            'Change Residual value on the PPE ledger page to change the depreciable amount.'
         ),
     )
     ppe_prepared_by_name = models.CharField(
         max_length=200,
         blank=True,
-        default='HANS CHRISTOPHER S. TAHADLANGIT',
-        verbose_name='Prepared by',
-        help_text='Name printed on the PPE ledger card “Prepared by” line.',
+        default='',
+        verbose_name='Prepared by (fallback)',
+        help_text=(
+            'Used only when no active Accounting Clerk I user exists. '
+            'Normally the PPE ledger prints the clerk’s name from Users.'
+        ),
     )
     ppe_prepared_by_position = models.CharField(
         max_length=200,
         blank=True,
-        default='Accounting Clerk I',
-        verbose_name='Prepared by position',
-        help_text='Position printed under the PPE ledger card preparer.',
+        default='',
+        verbose_name='Prepared by position (fallback)',
+        help_text=(
+            'Used only when no active Accounting Clerk I user exists. '
+            'Otherwise the role name “Accounting Clerk I” is printed.'
+        ),
     )
     ppe_noted_by_name = models.CharField(
         max_length=200,
         blank=True,
-        default='JOANALYN A. MAON, CPA',
-        verbose_name='Noted by',
-        help_text='Name printed on the PPE ledger card “Noted by” line.',
+        default='',
+        verbose_name='Noted by (fallback)',
+        help_text=(
+            'Used only when no active Municipal Accountant user exists. '
+            'Normally the PPE ledger prints the accountant’s name from Users.'
+        ),
     )
     ppe_noted_by_position = models.CharField(
         max_length=200,
         blank=True,
-        default='Municipal Accountant',
-        verbose_name='Noted by position',
-        help_text='Position printed under the PPE ledger card noting officer.',
+        default='',
+        verbose_name='Noted by position (fallback)',
+        help_text=(
+            'Used only when no active Municipal Accountant user exists. '
+            'Otherwise the role name “Municipal Accountant” is printed.'
+        ),
     )
 
     class Meta:
@@ -258,6 +284,20 @@ class SiteSettings(models.Model):
     def get_solo(cls):
         obj, _ = cls.objects.get_or_create(pk=1)
         return obj
+
+    def get_from_email(self):
+        """Build the From header using the site short name as the display name.
+
+        Address comes from DEFAULT_FROM_EMAIL / EMAIL_HOST_USER; the visible
+        sender name always follows Site settings → short name.
+        """
+        from email.utils import parseaddr
+
+        _, address = parseaddr(settings.DEFAULT_FROM_EMAIL or '')
+        if not address:
+            address = (settings.EMAIL_HOST_USER or '').strip() or 'noreply@localhost'
+        name = (self.site_short_name or '').strip() or 'PMS'
+        return f'{name} <{address}>'
 
     @staticmethod
     def format_lgu_municipality_prefix(municipality):

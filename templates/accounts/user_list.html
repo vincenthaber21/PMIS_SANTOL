@@ -32,52 +32,127 @@
       <div class="col-auto"><a href="{% url 'users:user_list' %}" class="btn btn-outline-secondary">Reset</a></div>
     </form>
 
-    <div class="table-responsive">
-      <table class="table table-hover" id="usersTable">
-        <thead>
-          <tr>
-            <th>Username</th><th>Full Name</th><th>Role</th>
-            <th>Department</th><th>Email</th><th>Status</th><th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for u in page_obj %}
-          <tr data-user-id="{{ u.pk }}">
-            <td><strong>{{ u.username }}</strong></td>
-            <td>{{ u.get_full_name|default:"—" }}</td>
-            <td><span class="badge bg-primary">{{ u.role }}</span></td>
-            <td>{{ u.department|default:"—" }}</td>
-            <td>{{ u.email }}</td>
-            <td>
-              {% if u.is_active %}<span class="badge bg-success">Active</span>
-              {% else %}<span class="badge bg-secondary">Inactive</span>{% endif %}
-            </td>
-            <td>
-              <button type="button" class="btn btn-sm btn-outline-primary btn-edit-user" data-user-id="{{ u.pk }}" title="Edit user">
-                <i class="bi bi-pencil"></i>
-              </button>
-              {% if u != request.user %}
-              <form method="post" action="{% url 'users:user_delete' u.pk %}" class="d-inline">
-                {% csrf_token %}
-                <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Deactivate this user?')"><i class="bi bi-person-dash"></i></button>
-              </form>
-              {% endif %}
-            </td>
-          </tr>
-          {% empty %}
-          <tr id="usersEmptyRow"><td colspan="7" class="text-center text-muted py-4">No users found.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    <p class="text-muted small mb-3" id="userCountLabel">
+      {{ user_count }} user{{ user_count|pluralize }} · grouped by department
+    </p>
 
-    {% if page_obj.has_other_pages %}
-    <nav><ul class="pagination justify-content-center">
-      {% if page_obj.has_previous %}<li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}{% if search %}&search={{ search }}{% endif %}">«</a></li>{% endif %}
-      <li class="page-item disabled"><span class="page-link">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span></li>
-      {% if page_obj.has_next %}<li class="page-item"><a class="page-link" href="?page={{ page_obj.next_page_number }}{% if search %}&search={{ search }}{% endif %}">»</a></li>{% endif %}
-    </ul></nav>
-    {% endif %}
+    <div id="departmentGroups">
+      {% for dept in department_groups %}
+      <div class="dept-group mb-4" data-department-id="{{ dept.id|default:'none' }}">
+        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+          <h2 class="h6 mb-0 fw-600">
+            <i class="bi bi-building me-1 text-primary"></i>{{ dept.name }}
+          </h2>
+          <span class="badge bg-light text-dark border">{{ dept.member_count }} member{{ dept.member_count|pluralize }}</span>
+        </div>
+        <div class="table-responsive border rounded">
+          <table class="table table-hover mb-0 users-dept-table">
+            <thead class="table-light">
+              <tr>
+                <th style="width:22%">Name</th>
+                <th>Username</th>
+                <th>Role</th>
+                <th>Head</th>
+                <th>Email</th>
+                <th>Status</th>
+                <th style="width:7rem">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in dept.head_rows %}
+              {% with u=row.user %}
+              <tr data-user-id="{{ u.pk }}" class="user-row-head">
+                <td>
+                  <strong>{{ u.get_full_name|default:u.username }}</strong>
+                </td>
+                <td>{{ u.username }}</td>
+                <td><span class="badge bg-primary">{{ u.role|default:"—" }}</span></td>
+                <td class="text-muted">—</td>
+                <td>{{ u.email }}</td>
+                <td>
+                  {% if u.is_active %}<span class="badge bg-success">Active</span>
+                  {% else %}<span class="badge bg-secondary">Inactive</span>{% endif %}
+                </td>
+                <td>
+                  <button type="button" class="btn btn-sm btn-outline-primary btn-edit-user" data-user-id="{{ u.pk }}" title="Edit user">
+                    <i class="bi bi-pencil"></i>
+                  </button>
+                  {% if u != request.user %}
+                  <form method="post" action="{% url 'users:user_delete' u.pk %}" class="d-inline">
+                    {% csrf_token %}
+                    <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Deactivate this user?')"><i class="bi bi-person-dash"></i></button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% for staff in row.staff %}
+              <tr data-user-id="{{ staff.pk }}" class="user-row-staff" data-head-id="{{ u.pk }}">
+                <td class="ps-4">
+                  <span class="text-muted me-1">↳</span>{{ staff.get_full_name|default:staff.username }}
+                </td>
+                <td>{{ staff.username }}</td>
+                <td><span class="badge bg-info text-dark">{{ staff.role|default:"—" }}</span></td>
+                <td>{{ u.get_full_name|default:u.username }}</td>
+                <td>{{ staff.email }}</td>
+                <td>
+                  {% if staff.is_active %}<span class="badge bg-success">Active</span>
+                  {% else %}<span class="badge bg-secondary">Inactive</span>{% endif %}
+                </td>
+                <td>
+                  <button type="button" class="btn btn-sm btn-outline-primary btn-edit-user" data-user-id="{{ staff.pk }}" title="Edit user">
+                    <i class="bi bi-pencil"></i>
+                  </button>
+                  {% if staff != request.user %}
+                  <form method="post" action="{% url 'users:user_delete' staff.pk %}" class="d-inline">
+                    {% csrf_token %}
+                    <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Deactivate this user?')"><i class="bi bi-person-dash"></i></button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+              {% endwith %}
+              {% endfor %}
+
+              {% for staff in dept.unlinked_jo_cos %}
+              <tr data-user-id="{{ staff.pk }}" class="user-row-unlinked">
+                <td class="ps-4">
+                  <span class="text-muted me-1">↳</span>{{ staff.get_full_name|default:staff.username }}
+                  <span class="badge bg-secondary ms-1">No head</span>
+                </td>
+                <td>{{ staff.username }}</td>
+                <td><span class="badge bg-info text-dark">{{ staff.role|default:"—" }}</span></td>
+                <td class="text-warning">Not linked</td>
+                <td>{{ staff.email }}</td>
+                <td>
+                  {% if staff.is_active %}<span class="badge bg-success">Active</span>
+                  {% else %}<span class="badge bg-secondary">Inactive</span>{% endif %}
+                </td>
+                <td>
+                  <button type="button" class="btn btn-sm btn-outline-primary btn-edit-user" data-user-id="{{ staff.pk }}" title="Edit user">
+                    <i class="bi bi-pencil"></i>
+                  </button>
+                  {% if staff != request.user %}
+                  <form method="post" action="{% url 'users:user_delete' staff.pk %}" class="d-inline">
+                    {% csrf_token %}
+                    <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Deactivate this user?')"><i class="bi bi-person-dash"></i></button>
+                  </form>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+
+              {% if not dept.head_rows and not dept.unlinked_jo_cos %}
+              <tr><td colspan="7" class="text-center text-muted py-3">No users in this department.</td></tr>
+              {% endif %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      {% empty %}
+      <div id="usersEmptyRow" class="text-center text-muted py-5 border rounded">No users found.</div>
+      {% endfor %}
+    </div>
   </div>
 </div>
 
@@ -144,6 +219,13 @@
               <label class="form-label" for="id_department">Department</label>
               {{ create_form.department }}
               <div class="invalid-feedback" data-field="department"></div>
+            </div>
+            <div class="col-12 js-head-field" hidden>
+              <div class="alert alert-info mb-0 py-2 small">
+                <i class="bi bi-info-circle me-1"></i>
+                JO / COS are linked automatically to the user with the <strong>Head</strong> role
+                in the same department.
+              </div>
             </div>
           </div>
 
@@ -285,6 +367,13 @@
               </select>
               <div class="invalid-feedback" data-field="department"></div>
             </div>
+            <div class="col-12 js-head-field" hidden>
+              <div class="alert alert-info mb-0 py-2 small">
+                <i class="bi bi-info-circle me-1"></i>
+                JO / COS are linked automatically to the user with the <strong>Head</strong> role
+                in the same department.
+              </div>
+            </div>
           </div>
 
           <h6 class="text-muted fw-600 border-bottom pb-2 mb-3">Status</h6>
@@ -368,14 +457,42 @@
 
   const alertEl = document.getElementById('userListAlert');
   const alertTextEl = document.getElementById('userListAlertText');
-  const tableBody = document.querySelector('#usersTable tbody');
+  const departmentGroupsEl = document.getElementById('departmentGroups');
   const currentUserId = {{ request.user.pk }};
+  const joCosRoleIds = new Set([{% for pk in jo_cos_role_ids %}{{ pk }}{% if not forloop.last %}, {% endif %}{% endfor %}]);
   const userEditUrl = function (pk) {
     return '{% url "users:user_edit" 999999 %}'.replace('999999', String(pk));
   };
   let editingUserId = null;
   let editModalInstance = null;
   let verificationToken = null;
+
+  const savedFlash = sessionStorage.getItem('userListFlash');
+  if (savedFlash) {
+    sessionStorage.removeItem('userListFlash');
+    alertTextEl.textContent = savedFlash;
+    alertEl.classList.remove('d-none');
+    alertEl.classList.add('show');
+  }
+
+  function isJoCosRole(roleValue) {
+    const id = parseInt(roleValue, 10);
+    return !Number.isNaN(id) && joCosRoleIds.has(id);
+  }
+
+  function toggleHeadFields(form) {
+    const roleSelect = form.querySelector('[name="role"]');
+    const headWrap = form.querySelector('.js-head-field');
+    const headSelect = form.querySelector('[name="head"]');
+    if (!roleSelect || !headWrap) {
+      return;
+    }
+    const show = isJoCosRole(roleSelect.value);
+    headWrap.hidden = !show;
+    if (!show && headSelect) {
+      headSelect.value = '';
+    }
+  }
 
   function initPasswordToggles(root) {
     root.querySelectorAll('.password-toggle-group').forEach(function (group) {
@@ -500,56 +617,11 @@
     btn.querySelector('.btn-spinner').classList.toggle('d-none', !loading);
   }
 
-  function buildActionButtons(user) {
-    let actions =
-      '<button type="button" class="btn btn-sm btn-outline-primary btn-edit-user" data-user-id="' + user.pk + '" title="Edit user">' +
-      '<i class="bi bi-pencil"></i></button>';
-    if (user.pk !== currentUserId) {
-      actions +=
-        ' <form method="post" action="' + escapeHtml(user.delete_url) + '" class="d-inline">' +
-        '<input type="hidden" name="csrfmiddlewaretoken" value="' + getCookie('csrftoken') + '">' +
-        '<button class="btn btn-sm btn-outline-danger" onclick="return confirm(\'Deactivate this user?\')"><i class="bi bi-person-dash"></i></button>' +
-        '</form>';
+  function refreshUserList(message) {
+    if (message) {
+      sessionStorage.setItem('userListFlash', message);
     }
-    return actions;
-  }
-
-  function statusBadge(isActive) {
-    return isActive
-      ? '<span class="badge bg-success">Active</span>'
-      : '<span class="badge bg-secondary">Inactive</span>';
-  }
-
-  function buildRowHtml(user) {
-    return (
-      '<td><strong>' + escapeHtml(user.username) + '</strong></td>' +
-      '<td>' + escapeHtml(user.full_name) + '</td>' +
-      '<td><span class="badge bg-primary">' + escapeHtml(user.role_name || user.role) + '</span></td>' +
-      '<td>' + escapeHtml(user.department_name) + '</td>' +
-      '<td>' + escapeHtml(user.email) + '</td>' +
-      '<td>' + statusBadge(user.is_active) + '</td>' +
-      '<td>' + buildActionButtons(user) + '</td>'
-    );
-  }
-
-  function prependUserRow(user) {
-    const emptyRow = document.getElementById('usersEmptyRow');
-    if (emptyRow) {
-      emptyRow.remove();
-    }
-
-    const row = document.createElement('tr');
-    row.dataset.userId = user.pk;
-    row.innerHTML = buildRowHtml(user);
-    tableBody.insertBefore(row, tableBody.firstChild);
-  }
-
-  function updateUserRow(user) {
-    const row = tableBody.querySelector('tr[data-user-id="' + user.pk + '"]');
-    if (!row) {
-      return;
-    }
-    row.innerHTML = buildRowHtml(user);
+    window.location.reload();
   }
 
   async function fetchJson(url, options) {
@@ -568,6 +640,7 @@
     editForm.querySelector('#edit_department').value = user.department || '';
     editForm.querySelector('#edit_is_active').checked = !!user.is_active;
     editSubtitleEl.textContent = 'Editing ' + user.username;
+    toggleHeadFields(editForm);
   }
 
   function showEditForm(show) {
@@ -600,13 +673,23 @@
     }
   }
 
-  tableBody.addEventListener('click', function (event) {
-    const btn = event.target.closest('.btn-edit-user');
-    if (!btn) {
-      return;
-    }
-    openEditModal(btn.dataset.userId);
+  if (departmentGroupsEl) {
+    departmentGroupsEl.addEventListener('click', function (event) {
+      const btn = event.target.closest('.btn-edit-user');
+      if (!btn) {
+        return;
+      }
+      openEditModal(btn.dataset.userId);
+    });
+  }
+
+  createForm.querySelector('[name="role"]').addEventListener('change', function () {
+    toggleHeadFields(createForm);
   });
+  editForm.querySelector('[name="role"]').addEventListener('change', function () {
+    toggleHeadFields(editForm);
+  });
+  toggleHeadFields(createForm);
 
   createBackBtn.addEventListener('click', function () {
     clearFormErrors(createForm, createErrorEl);
@@ -736,11 +819,10 @@
 
       bootstrap.Modal.getInstance(createModalEl).hide();
       resetCreateModal();
-      prependUserRow(data.user);
       if (data.email_warning) {
-        showSuccess(data.email_warning);
+        refreshUserList(data.email_warning);
       } else {
-        showSuccess('User ' + data.user.username + ' created successfully. Email verified and welcome email sent.');
+        refreshUserList('User ' + data.user.username + ' created successfully. Email verified and welcome email sent.');
       }
     } catch (err) {
       createErrorEl.textContent = 'Network error. Please try again.';
@@ -785,8 +867,7 @@
       }
 
       bootstrap.Modal.getInstance(editModalEl).hide();
-      updateUserRow(data.user);
-      showSuccess('User ' + data.user.username + ' updated successfully.');
+      refreshUserList('User ' + data.user.username + ' updated successfully.');
     } catch (err) {
       editErrorEl.textContent = 'Network error. Please try again.';
       editErrorEl.classList.remove('d-none');

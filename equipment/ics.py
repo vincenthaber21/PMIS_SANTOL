@@ -4,9 +4,8 @@ from django.utils import timezone
 from core.models import SiteSettings
 from core.signatories import (
     default_supply_officer_user,
-    is_supply_officer,
+    end_user_position,
     resolve_supply_officer,
-    supply_officer_position,
 )
 
 from .coa import LGU_NAME, CLASSIFICATION_PPE, effective_cost, update_coa_fields
@@ -25,13 +24,7 @@ def _equipment_description(equipment):
 
 def _user_position(user, default=''):
     """Position/office line for ICS signature block."""
-    if not user:
-        return default
-    if is_supply_officer(user):
-        return supply_officer_position(user, include_department=True)
-    if getattr(user, 'department', None):
-        return f'Head, {user.department.name}'
-    return str(user.role) if user.role else default
+    return end_user_position(user) or default
 
 
 def ics_fund_cluster_display(ics):
@@ -148,12 +141,12 @@ def _create_ics_record(
         received_by=received_by,
         received_from=received_from,
         received_by_position=(
-            site.ics_received_by_position
-            or _user_position(received_by, 'End User')
+            _user_position(received_by, 'End User')
+            or site.ics_received_by_position
         ),
         received_from_position=(
-            site.ics_received_from_position
-            or _user_position(received_from, 'Supply Officer')
+            _user_position(received_from, 'Supply Officer')
+            or site.ics_received_from_position
         ),
         date_received_by=issue_date,
         date_received_from=issue_date,
@@ -267,6 +260,36 @@ def create_ics_for_issuance(
     )
 
 
+def sync_ics_received_by(ics, equipment=None, save=True):
+    """Keep ICS received_by aligned with the equipment's latest assignee."""
+    if equipment is None:
+        item = (
+            ics.items
+            .select_related(
+                'equipment__assigned_user',
+                'equipment__assigned_user__department',
+                'equipment__assigned_user__role',
+            )
+            .first()
+        )
+        equipment = item.equipment if item else None
+    if not equipment or not equipment.assigned_user_id:
+        return ics
+
+    assignee = equipment.assigned_user
+    position = _user_position(assignee, 'End User')
+    update_fields = []
+    if ics.received_by_id != assignee.pk:
+        ics.received_by = assignee
+        update_fields.append('received_by_id')
+    if (ics.received_by_position or '').strip() != (position or '').strip():
+        ics.received_by_position = position
+        update_fields.append('received_by_position')
+    if update_fields and save:
+        ics.save(update_fields=update_fields)
+    return ics
+
+
 def get_active_ics_for_equipment(equipment):
     """Return the current (non-superseded) ICS for an equipment item, if any."""
     item = (
@@ -275,8 +298,20 @@ def get_active_ics_for_equipment(equipment):
             equipment=equipment,
             ics__status=InventoryCustodianSlip.STATUS_ACTIVE,
         )
-        .select_related('ics', 'ics__received_by', 'ics__received_from')
+        .select_related(
+            'ics',
+            'ics__received_by',
+            'ics__received_from',
+            'equipment__assigned_user',
+            'equipment__assigned_user__department',
+            'equipment__assigned_user__role',
+            'equipment__assigned_user__head',
+            'equipment__assigned_user__head__role',
+            'equipment__assigned_user__head__department',
+        )
         .order_by('-ics__date')
         .first()
     )
-    return item.ics if item else None
+    if not item:
+        return None
+    return sync_ics_received_by(item.ics, equipment=equipment)

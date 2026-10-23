@@ -20,7 +20,10 @@ class LoginForm(forms.Form):
 class UserCreateForm(UserCreationForm):
     class Meta:
         model = User
-        fields = ('username', 'first_name', 'last_name', 'email', 'role', 'department', 'phone', 'password1', 'password2')
+        fields = (
+            'username', 'first_name', 'last_name', 'email',
+            'role', 'department', 'phone', 'password1', 'password2',
+        )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -35,7 +38,10 @@ class UserEditForm(UserChangeForm):
 
     class Meta:
         model = User
-        fields = ('username', 'first_name', 'last_name', 'email', 'role', 'department', 'phone', 'is_active')
+        fields = (
+            'username', 'first_name', 'last_name', 'email',
+            'role', 'department', 'phone', 'is_active',
+        )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
