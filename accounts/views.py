@@ -434,15 +434,29 @@ def user_edit(request, pk):
 
     form = UserEditForm(request.POST, instance=user)
     if form.is_valid():
+        password_changed = bool(form.cleaned_data.get('password1'))
         user = form.save()
+        if password_changed and user.pk == request.user.pk:
+            update_session_auth_hash(request, user)
+        details = f'Updated user: {user.username}'
+        if password_changed:
+            details += ' (password changed)'
         AuditLog.objects.create(
             user=request.user, action='UPDATE',
             model_name='User', object_id=user.pk,
-            details=f'Updated user: {user.username}'
+            details=details,
         )
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
-            return JsonResponse({'success': True, 'user': _serialize_user(user)})
-        messages.success(request, f'User {user.username} updated.')
+            return JsonResponse({
+                'success': True,
+                'user': _serialize_user(user),
+                'password_changed': password_changed,
+            })
+        messages.success(
+            request,
+            f'User {user.username} updated'
+            + (' and password changed.' if password_changed else '.'),
+        )
         return redirect('users:user_list')
 
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':

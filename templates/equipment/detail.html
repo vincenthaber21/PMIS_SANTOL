@@ -217,7 +217,8 @@
   .eq-field__value small { color: var(--eq-muted); font-size: 0.85rem; }
 
   .eq-update { padding: 1rem 1.1rem 1.1rem; }
-  .eq-update .form-select {
+  .eq-update .form-select,
+  .eq-update .form-control {
     width: 100%;
     min-height: 44px;
     font-size: 0.95rem;
@@ -269,9 +270,16 @@
     gap: 0.75rem;
     align-items: end;
   }
+  .eq-repair-form__desc {
+    grid-column: 1 / -1;
+  }
   .eq-repair-form .form-control,
   .eq-repair-form .form-select {
     min-height: 42px;
+  }
+  .eq-repair-form textarea.form-control {
+    min-height: 84px;
+    resize: vertical;
   }
   .eq-repair-form__action .btn {
     min-height: 42px;
@@ -769,6 +777,11 @@
             <div class="eq-repair-form__action">
               <button type="submit" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>Add repair</button>
             </div>
+            <div class="eq-repair-form__desc">
+              <label class="eq-field__label" for="{{ repair_form.description.id_for_label }}">Description</label>
+              {{ repair_form.description }}
+              <div class="form-text">What happened to the equipment and the work performed.</div>
+            </div>
           </div>
         </form>
         {% endif %}
@@ -778,9 +791,9 @@
               <tr>
                 <th>Repair date</th>
                 <th>Nature of repair</th>
+                <th>Description</th>
                 <th>Amount</th>
                 <th>Recorded by</th>
-                {% if repair_form %}<th class="text-end"></th>{% endif %}
               </tr>
             </thead>
             <tbody>
@@ -794,20 +807,13 @@
                   <span class="badge bg-info text-dark">Minor</span>
                   {% endif %}
                 </td>
+                <td style="max-width: 22rem; white-space: pre-wrap;">{{ repair.description|default:"—" }}</td>
                 <td>{{ repair.amount|peso }}</td>
                 <td>{% if repair.recorded_by %}{{ repair.recorded_by.get_full_name|default:repair.recorded_by.username }}{% else %}—{% endif %}</td>
-                {% if repair_form %}
-                <td class="text-end">
-                  <form method="post" action="{% url 'equipment:repair_delete' equipment.pk repair.pk %}" class="d-inline" onsubmit="return confirm('Remove this repair from the ledger?');">
-                    {% csrf_token %}
-                    <button type="submit" class="btn btn-sm btn-outline-danger">Remove</button>
-                  </form>
-                </td>
-                {% endif %}
               </tr>
               {% empty %}
               <tr>
-                <td colspan="{% if repair_form %}5{% else %}4{% endif %}" class="text-center text-muted py-4">No repairs recorded yet.</td>
+                <td colspan="5" class="text-center text-muted py-4">No repairs recorded yet.</td>
               </tr>
               {% endfor %}
             </tbody>
@@ -820,6 +826,40 @@
           These repairs are kept on this item. The PPE ledger lists capitalized PPE only.
           {% endif %}
         </p>
+      </div>
+
+      <!-- Location History -->
+      <div class="eq-section" id="location-history">
+        <div class="eq-section__head">
+          <h2 class="eq-section__title"><i class="bi bi-geo-alt"></i> Location history</h2>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-hover mb-0">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Action</th>
+                <th>Location</th>
+                <th>Previous</th>
+                <th>Changed By</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for entry in location_history %}
+              <tr>
+                <td class="text-nowrap">{{ entry.moved_at|date:"M d, Y H:i" }}</td>
+                <td>{{ entry.notes|default:"—" }}</td>
+                <td><strong>{{ entry.location_name }}</strong></td>
+                <td>{{ entry.previous_location_name|default:"—" }}</td>
+                <td>{% if entry.changed_by %}{{ entry.changed_by.get_full_name|default:entry.changed_by.username }}{% else %}System{% endif %}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="5" class="text-center text-muted py-4">No location moves recorded yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="eq-note mb-0">Tracks office and location changes when this equipment is moved.</p>
       </div>
 
       <!-- Assignment History -->
@@ -858,12 +898,40 @@
     </div>
 
     <aside class="eq-side">
-      {% if property_status_form or assign_form %}
+      {% if property_status_form or location_form %}
       <div class="eq-section">
         <div class="eq-section__head">
           <h2 class="eq-section__title"><i class="bi bi-pencil-square"></i> Update</h2>
         </div>
         <div class="eq-section__body">
+          {% if location_form %}
+          <form
+            method="post"
+            action="{% url 'equipment:update_location' equipment.pk %}"
+            id="locationUpdateForm"
+            class="eq-update js-equipment-update-form"
+            data-loading-title="Updating location"
+            data-loading-hint="Saving location and assignment, then refreshing the page."
+            data-loading-steps="Saving office / location|Updating assigned user|Refreshing equipment details">
+            {% csrf_token %}
+            <label class="eq-field__label" for="locationDepartmentSelect">Office / location</label>
+            {{ location_form.department }}
+            <div class="mt-3">
+              <label class="eq-field__label mb-1" for="locationCurrentInput">Specific location</label>
+              {{ location_form.current_location }}
+              <div class="form-text">Optional room, floor, or building. Leave blank to use the office name.</div>
+            </div>
+            <div class="mt-3">
+              <label class="eq-field__label mb-1" for="locationAssignedUserSelect">Assigned user</label>
+              {{ location_form.assigned_user }}
+              <div class="form-text">Users from the selected office / location only.</div>
+              {% if location_form.assigned_user.errors %}
+              <div class="text-danger small mt-1">{{ location_form.assigned_user.errors|join:", " }}</div>
+              {% endif %}
+            </div>
+            <button type="submit" class="btn btn-primary"><i class="bi bi-geo-alt me-1"></i>Save location</button>
+          </form>
+          {% endif %}
           {% if property_status_form %}
           <form
             method="post"
@@ -884,20 +952,6 @@
               {% endif %}
             </div>
             <button type="submit" class="btn btn-primary"><i class="bi bi-check-lg me-1"></i>Save status</button>
-          </form>
-          {% endif %}
-          {% if assign_form %}
-          <form
-            method="post"
-            action="{% url 'equipment:assign_user' equipment.pk %}"
-            class="eq-update js-equipment-update-form"
-            data-loading-title="Updating assigned user"
-            data-loading-hint="Saving assignment, syncing QR code, and refreshing the page."
-            data-loading-steps="Saving assigned user|Updating QR code|Refreshing equipment details">
-            {% csrf_token %}
-            <label class="eq-field__label" for="{{ assign_form.assigned_user.id_for_label }}">Assigned user</label>
-            {{ assign_form.assigned_user }}
-            <button type="submit" class="btn btn-primary"><i class="bi bi-person-check me-1"></i>Save assignment</button>
           </form>
           {% endif %}
         </div>
@@ -1059,6 +1113,71 @@ document.querySelectorAll('.eq-copy').forEach(function (button) {
   }
   statusSelect.addEventListener('change', toggleDisposalReason);
   toggleDisposalReason();
+})();
+
+(function () {
+  const departmentSelect = document.getElementById('locationDepartmentSelect');
+  const assignedUserSelect = document.getElementById('locationAssignedUserSelect');
+  if (!departmentSelect || !assignedUserSelect) return;
+
+  let assignedLoadRequest = 0;
+  const initialAssignedUserId = assignedUserSelect.value || '';
+
+  function fillAssignedUserOptions(users, selectedId) {
+    const previous = selectedId || '';
+    assignedUserSelect.innerHTML = '';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Unassigned';
+    assignedUserSelect.appendChild(placeholder);
+
+    (users || []).forEach(function (user) {
+      const option = document.createElement('option');
+      option.value = String(user.id);
+      option.textContent = user.name;
+      if (previous && previous === String(user.id)) {
+        option.selected = true;
+      }
+      assignedUserSelect.appendChild(option);
+    });
+  }
+
+  async function loadUsersForDepartment(preserveUserId) {
+    const departmentId = departmentSelect.value;
+    if (!departmentId) {
+      fillAssignedUserOptions([], '');
+      return;
+    }
+
+    const requestId = ++assignedLoadRequest;
+    try {
+      const params = new URLSearchParams({ department: departmentId });
+      const response = await fetch(
+        '{% url "equipment:department_user_list" %}?' + params.toString(),
+        { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } },
+      );
+      const data = await response.json();
+      if (requestId !== assignedLoadRequest) return;
+      if (!response.ok || !data.success) {
+        fillAssignedUserOptions([], '');
+        return;
+      }
+      fillAssignedUserOptions(data.users || [], preserveUserId || '');
+    } catch (err) {
+      if (requestId !== assignedLoadRequest) return;
+      fillAssignedUserOptions([], '');
+    }
+  }
+
+  departmentSelect.addEventListener('change', function () {
+    loadUsersForDepartment('');
+  });
+
+  if (departmentSelect.value) {
+    loadUsersForDepartment(initialAssignedUserId);
+  } else {
+    fillAssignedUserOptions([], '');
+  }
 })();
 </script>
 {% endblock %}

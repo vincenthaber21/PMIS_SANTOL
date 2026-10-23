@@ -46,7 +46,7 @@ def _coerce_useful_life(value):
 class EquipmentRepairForm(forms.ModelForm):
     class Meta:
         model = EquipmentRepair
-        fields = ('repair_date', 'nature', 'amount')
+        fields = ('repair_date', 'nature', 'amount', 'description')
         widgets = {
             'repair_date': forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}),
             'nature': forms.Select(attrs={'class': 'form-select'}),
@@ -56,22 +56,35 @@ class EquipmentRepairForm(forms.ModelForm):
                 'step': '0.01',
                 'placeholder': '0.00',
             }),
+            'description': forms.Textarea(attrs={
+                'class': 'form-control',
+                'rows': 3,
+                'placeholder': 'Describe what happened to the equipment and the work performed…',
+            }),
         }
         labels = {
             'repair_date': 'Repair date',
             'nature': 'Nature of repair',
             'amount': 'Amount',
+            'description': 'Description',
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['nature'].choices = [('', 'Select nature')] + list(EquipmentRepair.NATURE_CHOICES)
+        self.fields['description'].required = True
 
     def clean_amount(self):
         amount = self.cleaned_data.get('amount')
         if amount is not None and amount < 0:
             raise forms.ValidationError('Amount cannot be negative.')
         return amount
+
+    def clean_description(self):
+        description = (self.cleaned_data.get('description') or '').strip()
+        if not description:
+            raise forms.ValidationError('Please describe what happened to the equipment.')
+        return description
 
 
 def active_users_for_department(department, *, include_user=None):
@@ -133,6 +146,78 @@ class UpdatePropertyStatusForm(forms.Form):
                 )
         else:
             cleaned_data['disposal_reason'] = None
+        return cleaned_data
+
+
+class UpdateLocationForm(forms.Form):
+    department = forms.ModelChoiceField(
+        queryset=Department.objects.none(),
+        required=True,
+        empty_label='— Select office / location —',
+        label='Office / location',
+        widget=forms.Select(attrs={'class': 'form-select', 'id': 'locationDepartmentSelect'}),
+    )
+    current_location = forms.CharField(
+        required=False,
+        max_length=200,
+        label='Specific location',
+        widget=forms.TextInput(attrs={
+            'class': 'form-control',
+            'id': 'locationCurrentInput',
+            'placeholder': 'Optional room, floor, or building…',
+        }),
+    )
+    assigned_user = forms.ModelChoiceField(
+        queryset=User.objects.none(),
+        required=False,
+        empty_label='Unassigned',
+        label='Assigned user',
+        widget=forms.Select(attrs={'class': 'form-select', 'id': 'locationAssignedUserSelect'}),
+    )
+
+    def __init__(self, *args, include_department=None, include_user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        active = Department.objects.filter(status=Department.STATUS_ACTIVE)
+        if include_department:
+            qs = Department.objects.filter(
+                Q(pk=include_department) | Q(status=Department.STATUS_ACTIVE)
+            )
+        else:
+            qs = active
+        self.fields['department'].queryset = qs.order_by('code', 'name')
+        self.fields['department'].label_from_instance = (
+            lambda obj: getattr(obj, 'display_label', None) or str(obj)
+        )
+
+        department = None
+        if self.is_bound:
+            raw_dept = self.data.get(self.add_prefix('department'))
+            if raw_dept:
+                department = Department.objects.filter(pk=raw_dept).first()
+        elif self.initial.get('department') is not None:
+            initial_dept = self.initial.get('department')
+            department = (
+                initial_dept
+                if hasattr(initial_dept, 'pk')
+                else Department.objects.filter(pk=initial_dept).first()
+            )
+        elif include_department:
+            department = Department.objects.filter(pk=include_department).first()
+
+        self.fields['assigned_user'].queryset = active_users_for_department(
+            department,
+            include_user=include_user,
+        )
+
+    def clean(self):
+        cleaned_data = super().clean()
+        department = cleaned_data.get('department')
+        assigned_user = cleaned_data.get('assigned_user')
+        if assigned_user and department and assigned_user.department_id != department.pk:
+            self.add_error(
+                'assigned_user',
+                'Assigned user must belong to the selected office / location.',
+            )
         return cleaned_data
 
 

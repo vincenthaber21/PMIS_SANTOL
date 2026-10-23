@@ -58,10 +58,10 @@ urlpatterns = [
     path('qr-codes/download/', views.equipment_qr_codes_download, name='qr_codes_download'),
     path('<str:pk>/inventory-tag/', views.equipment_inventory_tag_print, name='inventory_tag_print'),
     path('<str:pk>/repairs/add/', views.equipment_repair_add, name='repair_add'),
-    path('<str:pk>/repairs/<int:repair_pk>/delete/', views.equipment_repair_delete, name='repair_delete'),
     path('<str:pk>/', views.equipment_detail, name='detail'),
     path('<str:pk>/assign/', views.equipment_assign_user, name='assign_user'),
     path('<str:pk>/property-status/', views.equipment_update_property_status, name='update_property_status'),
+    path('<str:pk>/location/', views.equipment_update_location, name='update_location'),
     path('<str:pk>/edit/', views.equipment_edit, name='edit'),
     path('<str:pk>/archive/', views.equipment_archive, name='archive'),
 ]

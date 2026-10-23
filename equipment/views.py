@@ -21,7 +21,8 @@ from .property_number import (
 )
 from .forms import (
     EquipmentForm, EquipmentFilterForm, CategoryForm, EquipmentItemForm, DepartmentForm,
-    AssignUserForm, UpdatePropertyStatusForm, EquipmentRepairForm, PropertyStatusForm, FundSourceForm, ModeOfProcurementForm,
+    AssignUserForm, UpdatePropertyStatusForm, UpdateLocationForm, EquipmentRepairForm,
+    PropertyStatusForm, FundSourceForm, ModeOfProcurementForm,
     PaymentMethodForm, DisposalReasonForm, SupplierForm, build_category_equipment_form,
     active_users_for_department,
 )
@@ -547,6 +548,7 @@ def equipment_detail(request, pk):
     from equipment.par import get_active_par_for_equipment
     from equipment.ics import get_active_ics_for_equipment, ensure_ics_for_equipment
     assignment_history = equipment.assignment_history.select_related('changed_by', 'user')
+    location_history = equipment.location_history.select_related('changed_by', 'department')
     repairs = equipment.repairs.select_related('recorded_by')
     repair_form = EquipmentRepairForm() if _can_manage_equipment(request.user) else None
     active_par = get_active_par_for_equipment(equipment) if equipment.classification == 'PPE' else None
@@ -555,34 +557,45 @@ def equipment_detail(request, pk):
         active_ics = get_active_ics_for_equipment(equipment)
         if not active_ics:
             active_ics = ensure_ics_for_equipment(equipment, created_by=request.user)
-    assign_form = None
     property_status_form = None
+    location_form = None
     dispose_status = PropertyStatus.objects.filter(
         name__iexact=PropertyStatus.DISPOSE_STATUS,
         status=PropertyStatus.STATUS_ACTIVE,
     ).first()
     if request.user.is_admin or request.user.is_custodian:
-        assign_form = AssignUserForm(
-            initial={'assigned_user': equipment.assigned_user},
-            department=equipment.department_id,
-            include_user=equipment.assigned_user_id,
-        )
         property_status_form = UpdatePropertyStatusForm(initial={
             'property_status': equipment.property_status,
             'disposal_reason': equipment.disposal_reason,
         })
+        location_initial = {
+            'department': equipment.department_id,
+            'assigned_user': equipment.assigned_user_id,
+            'current_location': '',
+        }
+        if equipment.current_location and (
+            not equipment.department_id
+            or equipment.current_location != equipment.department.name
+        ):
+            location_initial['current_location'] = equipment.current_location
+        location_form = UpdateLocationForm(
+            initial=location_initial,
+            include_department=equipment.department_id,
+            include_user=equipment.assigned_user_id,
+        )
     _sync_equipment_qr(equipment)
     qr_payload = equipment.get_qr_payload() if equipment.property_number else ''
     registration_batch = _registration_batch_summary(equipment)
     context = {
         'equipment': equipment,
         'assignment_history': assignment_history,
+        'location_history': location_history,
         'repairs': repairs,
         'repair_form': repair_form,
         'active_par': active_par,
         'active_ics': active_ics,
-        'assign_form': assign_form,
         'property_status_form': property_status_form,
+        'location_form': location_form,
         'dispose_status_id': dispose_status.pk if dispose_status else '',
         'show_disposal_reason': PropertyStatus.is_dispose(equipment.property_status) or bool(equipment.disposal_reason_id),
         'qr_code_data': build_qr_data_uri(qr_payload, box_size=8, border=3) if qr_payload else '',
@@ -672,6 +685,7 @@ def equipment_repair_add(request, pk):
             details=(
                 f'{repair.nature} repair of {repair.amount} on {repair.repair_date} '
                 f'for {equipment.property_number}'
+                + (f': {repair.description[:200]}' if repair.description else '')
             ),
         )
         messages.success(request, 'Repair recorded. It will appear on the PPE ledger card.')
@@ -680,27 +694,6 @@ def equipment_repair_add(request, pk):
             err for field_errors in form.errors.values() for err in field_errors
         )
         messages.error(request, errors or 'Could not save the repair.')
-    return redirect('equipment:detail', pk=pk)
-
-
-@login_required
-def equipment_repair_delete(request, pk, repair_pk):
-    """Remove a repair from the equipment and the PPE ledger card."""
-    if not _can_manage_equipment(request.user):
-        messages.error(request, 'Access denied.')
-        return redirect('equipment:detail', pk=pk)
-    if request.method != 'POST':
-        return redirect('equipment:detail', pk=pk)
-
-    repair = get_object_or_404(EquipmentRepair, pk=repair_pk, equipment_id=pk)
-    label = f'{repair.nature} repair on {repair.repair_date}'
-    repair.delete()
-    AuditLog.objects.create(
-        user=request.user, action='DELETE',
-        model_name='EquipmentRepair', object_id=str(repair_pk),
-        details=f'Removed {label} from {pk}',
-    )
-    messages.success(request, 'Repair removed.')
     return redirect('equipment:detail', pk=pk)
 
 
@@ -735,6 +728,59 @@ def equipment_update_property_status(request, pk):
             messages.info(request, 'No change to property status.')
     else:
         messages.error(request, 'Invalid property status selection.')
+    return _equipment_update_redirect(request, pk)
+
+
+@login_required
+def equipment_update_location(request, pk):
+    """Update office / location for equipment (admin/custodian only)."""
+    if not (request.user.is_admin or request.user.is_custodian):
+        messages.error(request, 'Access denied.')
+        return _equipment_update_redirect(request, pk)
+
+    equipment = get_object_or_404(Equipment, pk=pk)
+    if request.method != 'POST':
+        return _equipment_update_redirect(request, pk)
+
+    form = UpdateLocationForm(
+        request.POST,
+        include_department=equipment.department_id,
+        include_user=equipment.assigned_user_id,
+    )
+    if form.is_valid():
+        new_department = form.cleaned_data['department']
+        new_user = form.cleaned_data.get('assigned_user')
+        new_location = (form.cleaned_data.get('current_location') or '').strip()
+        if not new_location and new_department:
+            new_location = new_department.name
+
+        dept_changed = equipment.department_id != new_department.pk
+        loc_changed = (equipment.current_location or '').strip() != new_location
+        user_changed = equipment.assigned_user_id != (new_user.pk if new_user else None)
+
+        if dept_changed or loc_changed or user_changed:
+            equipment.department = new_department
+            equipment.current_location = new_location
+            equipment.assigned_user = new_user
+            equipment._assignment_changed_by = request.user
+            equipment.save(update_fields=[
+                'department', 'current_location', 'assigned_user', 'updated_at',
+            ])
+            parts = []
+            if dept_changed or loc_changed:
+                parts.append(f'Location updated to {equipment.display_location}')
+            if user_changed:
+                parts.append(
+                    f'Assigned user updated to {new_user or "Unassigned"}'
+                )
+            messages.success(request, '. '.join(parts) + '.')
+        else:
+            messages.info(request, 'No change to location or assigned user.')
+    else:
+        errors = '; '.join(
+            err for field_errors in form.errors.values() for err in field_errors
+        )
+        messages.error(request, errors or 'Invalid location selection.')
     return _equipment_update_redirect(request, pk)
 
 

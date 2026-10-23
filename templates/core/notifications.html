@@ -115,6 +115,14 @@
       </div>
     </div>
   </div>
+  {% if unread_total > 0 %}
+  <form method="post" action="{% url 'core:mark_all_notifications_read' %}">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-outline-primary">
+      <i class="bi bi-check2-all me-1"></i>Read all
+    </button>
+  </form>
+  {% endif %}
 </div>
 
 {% if show_all %}
@@ -166,11 +174,9 @@
         <strong>{{ page_obj.paginator.count }}</strong>
         notification{{ page_obj.paginator.count|pluralize }}
       </span>
-      {% if show_all %}
       <span class="notification-stat">
-        <strong>{{ unread_total }}</strong> unread total
+        <strong>{{ unread_total }}</strong> unread
       </span>
-      {% endif %}
     </div>
   </div>
 
@@ -192,7 +198,7 @@
             </span>
             {% endif %}
             <time class="notification-time">{{ note.created_at|date:"M j, Y · g:i A" }}</time>
-            {% if show_all and not note.is_read %}
+            {% if not note.is_read %}
             <span class="badge bg-primary" style="font-size:0.65rem;">Unread</span>
             {% endif %}
           </div>

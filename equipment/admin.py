@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils.translation import ngettext
 from .models import (
     Equipment, Department, Category, EquipmentItem, PropertyStatus, FundSource, ModeOfProcurement, PaymentMethod, DisposalReason, Supplier,
-    EquipmentAssignmentHistory, EquipmentRepair,
+    EquipmentAssignmentHistory, EquipmentLocationHistory, EquipmentRepair,
     ChartOfAccount, AccountingEntry,
     PropertyAcknowledgmentReceipt, PropertyAcknowledgmentReceiptItem,
     InventoryCustodianSlip, InventoryCustodianSlipItem,
@@ -108,6 +108,20 @@ class EquipmentAssignmentHistoryInline(admin.TabularInline):
         return False
 
 
+class EquipmentLocationHistoryInline(admin.TabularInline):
+    model = EquipmentLocationHistory
+    extra = 0
+    fields = ('location_name', 'previous_location_name', 'changed_by', 'notes', 'moved_at')
+    readonly_fields = ('location_name', 'previous_location_name', 'changed_by', 'notes', 'moved_at')
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
 class EquipmentAdminForm(forms.ModelForm):
     class Meta:
         model = Equipment
@@ -165,7 +179,7 @@ class EquipmentAdmin(admin.ModelAdmin):
             'fields': ('current_book_value', 'qr_code'),
         }),
     )
-    inlines = (EquipmentAssignmentHistoryInline,)
+    inlines = (EquipmentLocationHistoryInline, EquipmentAssignmentHistoryInline,)
 
     def save_model(self, request, obj, form, change):
         obj._assignment_changed_by = request.user
@@ -263,7 +277,7 @@ class EquipmentAdmin(admin.ModelAdmin):
 class EquipmentRepairAdmin(admin.ModelAdmin):
     list_display = ('equipment', 'repair_date', 'nature', 'amount', 'recorded_by', 'created_at')
     list_filter = ('nature',)
-    search_fields = ('equipment__name', 'equipment__property_number')
+    search_fields = ('equipment__name', 'equipment__property_number', 'description')
     autocomplete_fields = ('equipment', 'recorded_by')
 
 
@@ -273,6 +287,22 @@ class EquipmentAssignmentHistoryAdmin(admin.ModelAdmin):
     list_filter = ('notes',)
     search_fields = ('equipment__name', 'equipment__property_number', 'user_name', 'previous_user_name')
     readonly_fields = ('equipment', 'user', 'user_name', 'previous_user_name', 'changed_by', 'notes', 'assigned_at')
+
+
+@admin.register(EquipmentLocationHistory)
+class EquipmentLocationHistoryAdmin(admin.ModelAdmin):
+    list_display = (
+        'equipment', 'location_name', 'previous_location_name', 'notes', 'changed_by', 'moved_at',
+    )
+    list_filter = ('notes',)
+    search_fields = (
+        'equipment__name', 'equipment__property_number',
+        'location_name', 'previous_location_name',
+    )
+    readonly_fields = (
+        'equipment', 'department', 'location_name', 'previous_location_name',
+        'changed_by', 'notes', 'moved_at',
+    )
 
 
 class PropertyAcknowledgmentReceiptItemInline(admin.TabularInline):

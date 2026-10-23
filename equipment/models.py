@@ -44,6 +44,17 @@ def user_display_name(user):
     return user.get_full_name() or user.username
 
 
+def location_display_name(department=None, current_location=''):
+    """Return a stable display name for location history."""
+    loc = (current_location or '').strip()
+    dept_name = ''
+    if department is not None:
+        dept_name = (getattr(department, 'name', None) or '').strip()
+    if loc and dept_name and loc != dept_name:
+        return f'{dept_name} · {loc}'
+    return loc or dept_name
+
+
 def normalize_equipment_name(name):
     """Uppercase article/item name for consistent professional display."""
     if not name:
@@ -873,6 +884,37 @@ class EquipmentAssignmentHistory(models.Model):
         return f"{prop_no}: {self.previous_user_name or '—'} → {self.user_name}"
 
 
+class EquipmentLocationHistory(models.Model):
+    """Record of office / location moves for an equipment item."""
+    equipment = models.ForeignKey(
+        Equipment, on_delete=models.CASCADE, related_name='location_history'
+    )
+    department = models.ForeignKey(
+        Department, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='equipment_location_moves',
+    )
+    location_name = models.CharField(
+        max_length=200, help_text='Snapshot of location at change time',
+    )
+    previous_location_name = models.CharField(max_length=200, blank=True)
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='equipment_location_changes',
+    )
+    notes = models.CharField(
+        max_length=50, blank=True, help_text='e.g. Located, Moved, Cleared',
+    )
+    moved_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-moved_at']
+        verbose_name_plural = 'equipment location histories'
+
+    def __str__(self):
+        prop_no = self.equipment_id or '—'
+        return f"{prop_no}: {self.previous_location_name or '—'} → {self.location_name or '—'}"
+
+
 class EquipmentRepair(models.Model):
     """Repair posted to the PPE ledger card repair-history columns."""
     NATURE_MINOR = 'Minor'
@@ -888,6 +930,10 @@ class EquipmentRepair(models.Model):
     repair_date = models.DateField()
     nature = models.CharField(max_length=10, choices=NATURE_CHOICES)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+    description = models.TextField(
+        blank=True,
+        help_text='What happened to the equipment / work performed.',
+    )
     recorded_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
         on_delete=models.SET_NULL, related_name='recorded_equipment_repairs',

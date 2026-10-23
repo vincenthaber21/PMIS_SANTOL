@@ -1,7 +1,13 @@
 """Signals for equipment app — audit logging and COA side effects."""
 from django.db.models.signals import post_save, pre_save
 from django.dispatch import receiver
-from .models import Equipment, EquipmentAssignmentHistory, user_display_name
+from .models import (
+    Equipment,
+    EquipmentAssignmentHistory,
+    EquipmentLocationHistory,
+    location_display_name,
+    user_display_name,
+)
 
 
 def record_assignment_change(equipment, old_user, changed_by=None):
@@ -21,26 +27,57 @@ def record_assignment_change(equipment, old_user, changed_by=None):
     )
 
 
+def record_location_change(equipment, old_department, old_current_location, changed_by=None):
+    """Create a history row when the office / location changes."""
+    new_label = location_display_name(equipment.department, equipment.current_location)
+    old_label = location_display_name(old_department, old_current_location)
+    if new_label:
+        notes = 'Moved' if old_label else 'Located'
+    else:
+        notes = 'Cleared'
+    EquipmentLocationHistory.objects.create(
+        equipment=equipment,
+        department=equipment.department,
+        location_name=new_label or '—',
+        previous_location_name=old_label,
+        changed_by=changed_by,
+        notes=notes,
+    )
+
+
+def _location_fields_changed(equipment, old_department, old_current_location):
+    old_dept_id = getattr(old_department, 'pk', None) if old_department else None
+    old_loc = (old_current_location or '').strip()
+    new_loc = (equipment.current_location or '').strip()
+    return old_dept_id != equipment.department_id or old_loc != new_loc
+
+
 @receiver(pre_save, sender=Equipment)
 def equipment_pre_save(sender, instance, raw=False, **kwargs):
-    """Store original status, assignee, and detail fields for change detection."""
+    """Store original status, assignee, location, and detail fields for change detection."""
     # loaddata / fixtures use raw=True — skip side-effect bookkeeping.
     if raw:
         return
     if instance.pk:
         try:
-            original = Equipment.objects.get(pk=instance.pk)
+            original = Equipment.objects.select_related('department').get(pk=instance.pk)
             instance._original_status = original.status
             instance._original_assigned_user = original.assigned_user
+            instance._original_department = original.department
+            instance._original_current_location = original.current_location
             from .notifications import capture_detail_snapshot
             instance._original_detail_snapshot = capture_detail_snapshot(original)
         except Equipment.DoesNotExist:
             instance._original_status = None
             instance._original_assigned_user = None
+            instance._original_department = None
+            instance._original_current_location = None
             instance._original_detail_snapshot = None
     else:
         instance._original_status = None
         instance._original_assigned_user = None
+        instance._original_department = None
+        instance._original_current_location = None
         instance._original_detail_snapshot = None
 
 
@@ -78,12 +115,30 @@ def equipment_post_save(sender, instance, created, raw=False, **kwargs):
             assignment_just_changed = True
             from .notifications import notify_assigned_user
             notify_assigned_user(instance, action='assigned')
+        if instance.department_id or (instance.current_location or '').strip():
+            record_location_change(
+                instance,
+                old_department=None,
+                old_current_location='',
+                changed_by=changed_by,
+            )
     elif (old_user or None) != (new_user or None):
         record_assignment_change(instance, old_user=old_user, changed_by=changed_by)
         assignment_just_changed = True
         if new_user:
             from .notifications import notify_assigned_user
             notify_assigned_user(instance, action='reassigned')
+
+    if not created:
+        old_department = getattr(instance, '_original_department', None)
+        old_current_location = getattr(instance, '_original_current_location', None)
+        if _location_fields_changed(instance, old_department, old_current_location):
+            record_location_change(
+                instance,
+                old_department=old_department,
+                old_current_location=old_current_location or '',
+                changed_by=changed_by,
+            )
 
     # COA: acquisition JEV on first save
     if getattr(instance, '_coa_is_new', False):

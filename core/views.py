@@ -2,9 +2,11 @@
 import json
 from datetime import datetime, date, timedelta
 
-from django.shortcuts import render
+from django.shortcuts import render, redirect
+from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from .decorators import insights_login_required
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
@@ -327,7 +329,6 @@ def notifications_view(request):
     if show_all:
         notes = Notification.objects.select_related('user', 'user__role').order_by('-created_at')
     else:
-        Notification.objects.filter(user=request.user, is_read=False).update(is_read=True)
         notes = Notification.objects.filter(user=request.user).order_by('-created_at')
 
     user_filter = request.GET.get('user', '')
@@ -347,6 +348,12 @@ def notifications_view(request):
     paginator = Paginator(notes, 25)
     page = paginator.get_page(request.GET.get('page'))
 
+    if show_all:
+        unread_qs = Notification.objects.filter(is_read=False)
+    else:
+        unread_qs = Notification.objects.filter(user=request.user, is_read=False)
+    unread_total = unread_qs.count()
+
     context = {
         'page_obj': page,
         'show_all': show_all,
@@ -354,6 +361,7 @@ def notifications_view(request):
         'type_filter': type_filter,
         'read_filter': read_filter,
         'type_choices': Notification.TYPE_CHOICES,
+        'unread_total': unread_total,
     }
     if show_all:
         context['users_list'] = (
@@ -361,8 +369,28 @@ def notifications_view(request):
             .distinct()
             .order_by('first_name', 'last_name', 'username')
         )
-        context['unread_total'] = Notification.objects.filter(is_read=False).count()
     return render(request, 'core/notifications.html', context)
+
+
+@login_required
+@require_POST
+def mark_all_notifications_read(request):
+    """Mark unread notifications as read (all users for insights, own inbox otherwise)."""
+    if request.user.can_access_insights:
+        updated = Notification.objects.filter(is_read=False).update(is_read=True)
+    else:
+        updated = Notification.objects.filter(
+            user=request.user, is_read=False
+        ).update(is_read=True)
+
+    if updated:
+        messages.success(
+            request,
+            f'Marked {updated} notification{"s" if updated != 1 else ""} as read.',
+        )
+    else:
+        messages.info(request, 'No unread notifications to mark.')
+    return redirect('core:notifications')
 
 
 @login_required

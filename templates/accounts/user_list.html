@@ -302,7 +302,7 @@
           <h5 class="modal-title fw-600" id="editUserModalLabel">
             <i class="bi bi-person-gear me-2"></i>Edit User
           </h5>
-          <p class="text-muted small mb-0 mt-1" id="editUserSubtitle">Update account details, role, and status.</p>
+          <p class="text-muted small mb-0 mt-1" id="editUserSubtitle">Update account details, role, password, and status.</p>
         </div>
         <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
@@ -377,10 +377,37 @@
           </div>
 
           <h6 class="text-muted fw-600 border-bottom pb-2 mb-3">Status</h6>
-          <div class="form-check form-switch">
+          <div class="form-check form-switch mb-4">
             <input class="form-check-input" type="checkbox" id="edit_is_active" name="is_active">
             <label class="form-check-label" for="edit_is_active">Active account</label>
             <div class="invalid-feedback d-block" data-field="is_active"></div>
+          </div>
+
+          <h6 class="text-muted fw-600 border-bottom pb-2 mb-3">Change Password</h6>
+          <p class="text-muted small mb-3">Leave blank to keep the current password.</p>
+          <div class="row g-3">
+            <div class="col-md-6">
+              <label class="form-label" for="edit_password1">New Password</label>
+              <div class="input-group password-toggle-group">
+                <input type="password" class="form-control" id="edit_password1" name="password1"
+                       placeholder="Leave blank to keep current" autocomplete="new-password">
+                <button type="button" class="btn btn-outline-secondary password-toggle-btn" title="Show password" aria-label="Show password">
+                  <i class="bi bi-eye"></i>
+                </button>
+              </div>
+              <div class="invalid-feedback" data-field="password1"></div>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label" for="edit_password2">Confirm New Password</label>
+              <div class="input-group password-toggle-group">
+                <input type="password" class="form-control" id="edit_password2" name="password2"
+                       placeholder="Confirm new password" autocomplete="new-password">
+                <button type="button" class="btn btn-outline-secondary password-toggle-btn" title="Show password" aria-label="Show password">
+                  <i class="bi bi-eye"></i>
+                </button>
+              </div>
+              <div class="invalid-feedback" data-field="password2"></div>
+            </div>
           </div>
         </form>
       </div>
@@ -639,6 +666,9 @@
     editForm.querySelector('#edit_role').value = user.role || '';
     editForm.querySelector('#edit_department').value = user.department || '';
     editForm.querySelector('#edit_is_active').checked = !!user.is_active;
+    editForm.querySelector('#edit_password1').value = '';
+    editForm.querySelector('#edit_password2').value = '';
+    resetPasswordToggles(editModalEl);
     editSubtitleEl.textContent = 'Editing ' + user.username;
     toggleHeadFields(editForm);
   }
@@ -867,7 +897,10 @@
       }
 
       bootstrap.Modal.getInstance(editModalEl).hide();
-      refreshUserList('User ' + data.user.username + ' updated successfully.');
+      const msg = data.password_changed
+        ? 'User ' + data.user.username + ' updated and password changed.'
+        : 'User ' + data.user.username + ' updated successfully.';
+      refreshUserList(msg);
     } catch (err) {
       editErrorEl.textContent = 'Network error. Please try again.';
       editErrorEl.classList.remove('d-none');
@@ -878,14 +911,16 @@
 
   createModalEl.addEventListener('hidden.bs.modal', resetCreateModal);
   initPasswordToggles(createModalEl);
+  initPasswordToggles(editModalEl);
 
   editModalEl.addEventListener('hidden.bs.modal', function () {
     editForm.reset();
+    resetPasswordToggles(editModalEl);
     clearFormErrors(editForm, editErrorEl);
     setButtonLoading(editBtn, false);
     editingUserId = null;
     showEditForm(false);
-    editSubtitleEl.textContent = 'Update account details, role, and status.';
+    editSubtitleEl.textContent = 'Update account details, role, password, and status.';
   });
 
   const editParam = new URLSearchParams(window.location.search).get('edit');
