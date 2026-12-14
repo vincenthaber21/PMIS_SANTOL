@@ -105,14 +105,17 @@ def _group_users_by_department(users):
 def login_logo_view(request):
     """Serve the site logo with light backgrounds removed for the login page."""
     site = SiteSettings.get_solo()
-    if not site.logo:
+    if not site.logo or not site.logo.storage.exists(site.logo.name):
         raise Http404
 
     cache_key = login_logo_cache_key(site.logo.name)
     png_bytes = cache.get(cache_key)
     if png_bytes is None:
-        with site.logo.open('rb') as logo_file:
-            processed = remove_logo_background(logo_file)
+        try:
+            with site.logo.open('rb') as logo_file:
+                processed = remove_logo_background(logo_file)
+        except FileNotFoundError:
+            raise Http404 from None
         try:
             png_bytes = logo_to_png_bytes(processed)
         finally:
